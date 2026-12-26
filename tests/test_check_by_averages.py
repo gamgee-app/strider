@@ -40,7 +40,7 @@ def test_a_still_shot_linked_out_of_order_between_moving_frames_is_put_in_order(
     crossed = {4: 6, 6: 4, 8: 9, 9: 8}
     for i in range(len(looks)):
         alignment.link(i, crossed.get(i, i))
-    check_by_averages(alignment, a, b, fill=True)
+    check_by_averages(alignment, a, b)
     assert alignment.pairs() == [(i, i) for i in range(len(looks))]
 
 
@@ -51,7 +51,7 @@ def test_a_still_shot_linked_a_frame_off_takes_the_offset_of_the_footage_around_
         alignment.link(i, i + 3)
     for i in range(40, 51):
         alignment.link(i, i + 4)
-    check_by_averages(alignment, a, b, fill=True)
+    check_by_averages(alignment, a, b)
     assert alignment.pairs() == [(i, i + 3) for i in range(len(looks))]
 
 
@@ -60,7 +60,7 @@ def test_a_shot_graded_apart_is_linked_where_the_footage_around_it_puts_it():
     alignment, a, b = editions(looks)
     for i in (0, 1, 2, 8, 9, 10):
         alignment.link(i, i)
-    check_by_averages(alignment, a, b, fill=True)
+    check_by_averages(alignment, a, b)
     assert alignment.pairs() == [(i, i) for i in range(len(looks))]
 
 
@@ -69,7 +69,7 @@ def test_a_shot_replaced_by_another_is_left_unlinked_however_the_footage_around_
     alignment, a, b = editions(looks)
     for i in (0, 1, 2, 8, 9, 10):
         alignment.link(i, i)
-    check_by_averages(alignment, a, b, fill=True)
+    check_by_averages(alignment, a, b)
     assert alignment.pairs() == [(i, i) for i in (0, 1, 2, 8, 9, 10)]
 
 
@@ -82,17 +82,16 @@ def test_black_between_footage_both_editions_hold_is_linked():
     alignment, a, b = editions(looks)
     for i in range(len(looks)):
         alignment.link(i, i)
-    check_by_averages(alignment, a, b, 1.0, *flats(a, b), fill=True)
+    check_by_averages(alignment, a, b, 1.0, *flats(a, b))
     assert alignment.pairs() == [(i, i) for i in range(len(looks))]
 
 
 def test_black_between_footage_that_differs_is_not_linked():
-    from movie_edition_comparer.compare_hashes import FLAT_HELD
-    looks = "mmm" + "r" * FLAT_HELD + "kkk" + "r" * FLAT_HELD + "mmm"
+    looks = "mmm" + "r" * 30 + "kkk" + "r" * 30 + "mmm"
     alignment, a, b = editions(looks)
     for i in range(len(looks)):
         alignment.link(i, i)
-    check_by_averages(alignment, a, b, 1.0, *flats(a, b), fill=True)
+    check_by_averages(alignment, a, b, 1.0, *flats(a, b))
     assert alignment.pairs() == [(i, i) for i, kind in enumerate(looks) if kind == "m"]
 
 
@@ -101,3 +100,31 @@ def test_black_held_as_one_frame_is_split_to_line_up_with_black_held_as_many():
     runs = [Run(0, 2, "m", "0" * 64), Run(2, 3, "k", "0" * 64), Run(5, 1, "n", "0" * 64)]
     flat = np.array([False, False, True, True, True, False])
     assert [(run.start, run.count) for run in _split_flat(runs, flat)] == [(0, 2), (2, 1), (3, 1), (4, 1), (5, 1)]
+
+
+def test_credits_alike_but_for_a_name_are_not_linked():
+    from movie_edition_comparer.averages import SAME_STRUCTURE, flat, structure
+    looks = "m" * 30 + "c" * 30 + "m" * 30
+    alignment, a, b = editions(looks)
+    rng = np.random.default_rng(1)
+    card = np.full((16, 16), 16.0)
+    card[8, 3:13] = 40
+    for k, kind in enumerate(looks):
+        if kind == "c":
+            a[k] = card.ravel() + rng.normal(0, 0.1, 256)
+            b[k] = card.ravel() + rng.normal(0, 0.1, 256)
+            b[k].reshape(16, 16)[8, 9] = 28
+    for i in range(len(looks)):
+        alignment.link(i, i)
+    check_by_averages(alignment, structure(a), structure(b), SAME_STRUCTURE, flat(a), flat(b), a, b)
+    assert alignment.pairs() == [(i, i) for i, kind in enumerate(looks) if kind == "m"]
+
+
+def test_a_long_still_shot_unlinked_runs_on_at_the_offset_of_the_footage_around_it():
+    looks = "m" * 20 + "s" * 60 + "m" * 20
+    alignment, a, b = editions(looks, early=5)
+    for i, kind in enumerate(looks):
+        if kind == "m":
+            alignment.link(i, i + 5)
+    check_by_averages(alignment, a, b)
+    assert alignment.pairs() == [(i, i + 5) for i in range(len(looks))]

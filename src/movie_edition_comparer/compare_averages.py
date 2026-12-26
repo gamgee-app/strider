@@ -296,7 +296,7 @@ def compare_runs(a_runs: list[Run], b_runs: list[Run], a_looks: Looks, b_looks: 
     _link_between(alignment, moved, a_pictures, b_pictures, same)
     _extend_links(alignment, same_picture)
 
-    check_by_averages(alignment, a_averages, b_averages, same)
+    check_by_averages(alignment, a_averages, b_averages, same, a_looks.flat, b_looks.flat)
     moved = _moved_runs(alignment)
     return differences_of(alignment, moved, apart=lambda a, b: hundredths_apart(a_averages, b_averages, a, b))
 
