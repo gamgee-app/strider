@@ -2,7 +2,7 @@
 
 import argparse
 
-from movie_edition_comparer import compare_hashes, hash_video
+from movie_edition_comparer import compare_hashes, hash_video, listen
 
 
 def main():
@@ -20,6 +20,21 @@ def main():
         "compare", help="Report where two hashed editions differ")
     compare_hashes.configure_parser(compare_parser)
     compare_parser.set_defaults(run=compare_hashes.run)
+
+    reference_parser = commands.add_parser(
+        "audio-reference", help="Fingerprint each edition's sound for identify and listen")
+    listen.configure_reference_parser(reference_parser)
+    reference_parser.set_defaults(run=listen.run_reference)
+
+    identify_parser = commands.add_parser(
+        "identify", help="Say which film, edition and position a recording of the sound is from")
+    listen.configure_identify_parser(identify_parser)
+    identify_parser.set_defaults(run=listen.run_identify)
+
+    listen_parser = commands.add_parser(
+        "listen", help="Follow the film through a microphone, answering every second")
+    listen.configure_listen_parser(listen_parser)
+    listen_parser.set_defaults(run=listen.run_listen)
 
     args = parser.parse_args()
     args.run(args)
