@@ -1,5 +1,6 @@
 """Frames are cut out of a video by their index, and placed by their neighbours."""
 
+import io
 import os
 
 import numpy as np
@@ -9,7 +10,7 @@ from movie_edition_comparer import video
 from movie_edition_comparer.algorithms import hash_md5
 from movie_edition_comparer.compare_hashes import Frames
 from movie_edition_comparer.video import (
-    Source, clip_command, cut_differences, extract_frame, extract_frames, frame_filename,
+    Source, cut_differences, extract_clip, extract_frame, extract_frames, frame_filename,
 )
 from tests.capture import Capture, frame
 from tests.test_hash_video import hashed
@@ -73,21 +74,37 @@ class TestExtractFrames:
         assert frame_filename(50) in os.listdir(out)
 
 
-class TestClipCommand:
-    def test_seeks_half_a_frame_before_a_whole_frame_and_counts_from_it(self):
-        """Ten seconds before frame 2400 is frame 2160; the seek goes to
-        2159.5 frames in, so 2160 is the first frame ffmpeg gives out
-        however its time was rounded, and the trim counts from there."""
-        command = clip_command("film.mkv", start=2400, count=48, output="clip.mp4", fps=24)
-        assert command[command.index("-ss") + 1] == f"{2159.5 / 24:.6f}"
-        assert "trim=start_frame=240:end_frame=288" in command[command.index("-vf") + 1]
-        assert f"atrim=start={240.5 / 24:.6f}:duration=2.000000" in command[command.index("-af") + 1]
+class Encoder:
+    """Stands in for ffmpeg: keeps the command and the pictures piped to it."""
+    made = []
 
-    def test_seeks_no_earlier_than_the_start(self):
-        command = clip_command("film.mkv", start=24, count=24, output="clip.mp4", fps=24)
-        assert command[command.index("-ss") + 1] == "0.000000"
-        assert "trim=start_frame=24:end_frame=48" in command[command.index("-vf") + 1]
-        assert "atrim=start=1.000000:" in command[command.index("-af") + 1]
+    def __init__(self, command, **_):
+        self.command, self.stdin, self.returncode = command, io.BytesIO(), 0
+        Encoder.made.append(self)
+
+    def communicate(self):
+        return None, b""
+
+    def pictures(self):
+        data = self.stdin.getvalue()
+        return [data[i:i + 12] for i in range(0, len(data), 12)]
+
+
+class TestExtractClip:
+    @pytest.mark.parametrize("drift", [0, 3, -3])
+    def test_is_the_frames_asked_for_with_the_sound_from_the_first(self, drift, tmp_path, monkeypatch):
+        """The video starts 42 ms in, as a VC-1 remux does: frame 40's sound
+        is at 40/24 s past that, not at 40/24 s."""
+        db = hashed(DISTINCT, 60, tmp_path)
+        monkeypatch.setattr(video.cv2, "VideoCapture", lambda _: Capture(DISTINCT, drift))
+        monkeypatch.setattr(video.subprocess, "Popen", Encoder)
+        monkeypatch.setattr(video, "_video_start", lambda _: 0.042)
+        Encoder.made.clear()
+        extract_clip("film.mkv", 40, 6, str(tmp_path / "clips"), 24, db, "theatrical")
+        [encoder] = Encoder.made
+        assert encoder.pictures() == [frame(v).tobytes() for v in DISTINCT[40:46]]
+        assert f"atrim=start={0.042 + 40 / 24:.6f}:duration={6 / 24:.6f}" in \
+            encoder.command[encoder.command.index("-af") + 1]
 
 
 def test_cutting_takes_the_frames_either_side_and_at_each_end(tmp_path, monkeypatch):

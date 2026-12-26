@@ -75,7 +75,7 @@ def seek_error(md5s: list[str | None], seek_to: int,
     return None
 
 
-def _seek_to(cap, target: int, db_path: str, edition: str) -> None:
+def seek_to(cap, target: int, db_path: str, edition: str) -> int | None:
     """Position the capture so that the next read is the frame at target.
 
     Seeks to a little before some landmarks that lie before the target and
@@ -85,6 +85,9 @@ def _seek_to(cap, target: int, db_path: str, edition: str) -> None:
     shortfall is read. A decoder can give out damaged frames for a while
     after a seek, so the frames just before the target are checked as well
     before the place is trusted.
+
+    Gives back how far off the seek landed, or None when nothing placed it
+    and the capture was read from the start instead.
     """
     for margin in (25, 100, 500, 2000):
         landmarks = [(index, md5)
@@ -105,13 +108,12 @@ def _seek_to(cap, target: int, db_path: str, edition: str) -> None:
                      for index, md5 in landmarks_near(db_path, edition, target - 1)
                      if index < target]
         if seek_error(md5s, ask, recovered) == error:
-            print(f"Picked up at frame {target} (the seek landed {error:+d} frames off)")
-            return
+            return error
 
-    print(f"Could not place frame {target} by seeking; reading from the start")
     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
     for _ in range(target):
         cap.read()
+    return None
 
 
 def _read_hashing(cap, count: int) -> list[str | None]:
@@ -140,7 +142,11 @@ def hash_video_frames_to_db(video_path: str, db_path: str, edition: str, workers
 
     if resume_from:
         print(f"Resuming from frame {resume_from} of {frame_count}")
-        _seek_to(cap, resume_from, db_path, edition)
+        error = seek_to(cap, resume_from, db_path, edition)
+        if error is None:
+            print(f"Could not place frame {resume_from} by seeking; read from the start")
+        else:
+            print(f"Picked up at frame {resume_from} (the seek landed {error:+d} frames off)")
 
     with (closing(sqlite3.connect(db_path)) as connection,
           ThreadPoolExecutor(max_workers=workers) as executor):

@@ -10,7 +10,7 @@ from movie_edition_comparer import hash_video
 from movie_edition_comparer.algorithms import hash_md5
 from movie_edition_comparer.compare_hashes import read_frames
 from movie_edition_comparer.db import create_database, write_frames
-from movie_edition_comparer.hash_video import _seek_to, hash_frame, seek_error
+from movie_edition_comparer.hash_video import hash_frame, seek_error, seek_to
 from tests.capture import Capture, frame
 
 def hashed(values: list[int], upto: int, tmp_path) -> str:
@@ -53,21 +53,20 @@ class TestSeekTo:
     def test_the_next_read_is_the_frame_asked_for(self, drift, tmp_path):
         path = hashed(DISTINCT, 40, tmp_path)
         cap = Capture(DISTINCT, drift)
-        _seek_to(cap, 40, path, "theatrical")
+        seek_to(cap, 40, path, "theatrical")
         assert np.array_equal(cap.read()[1], frame(DISTINCT[40]))
 
     def test_frames_that_repeat_do_not_place_anything(self, tmp_path):
         path = hashed(BLACK_THEN_DISTINCT, 50, tmp_path)
         cap = Capture(BLACK_THEN_DISTINCT, drift=2)
-        _seek_to(cap, 50, path, "theatrical")
+        seek_to(cap, 50, path, "theatrical")
         assert np.array_equal(cap.read()[1], frame(BLACK_THEN_DISTINCT[50]))
 
-    def test_reads_from_the_start_when_the_target_is_too_near_it_to_place(self, tmp_path, capsys):
+    def test_reads_from_the_start_when_the_target_is_too_near_it_to_place(self, tmp_path):
         path = hashed(DISTINCT, 3, tmp_path)
         cap = Capture(DISTINCT, drift=2)
-        _seek_to(cap, 3, path, "theatrical")
+        assert seek_to(cap, 3, path, "theatrical") is None
         assert np.array_equal(cap.read()[1], frame(DISTINCT[3]))
-        assert "reading from the start" in capsys.readouterr().out
 
 
 class TestResuming:
