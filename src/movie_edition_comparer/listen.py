@@ -24,6 +24,7 @@ SURE = 8.0            # sharpness a match needs; chance and lookalikes stay belo
 CLEAR = 3.0           # how far it must stand above any other place
 UNIQUE_CELL = 2.0     # seconds per cell of the shared-sound map
 PARTIAL = 0.8         # the counterpart must match less sharply than this share of the best for the edition to be named
+ABSENT_SHARE = 0.3    # or this share, where the map cannot show the counterpart lacks the sound
 SPLICE = 0.1          # seconds two shared cells must sit apart in the counterpart to be a splice
 TOLERANCE = 4.0       # seconds shared runs may overlap in the counterpart and still be in order
 HEARD_MAX = 20.0      # seconds of the latest sound a listener matches
@@ -136,20 +137,26 @@ def identify(reference: Reference, samples: np.ndarray) -> dict:
             answer["edition"] = reference.editions[edition].label
             answer["places"] = [_place(reference, match)]
             return answer
-        if not reference.span_is_unique(edition, match.seconds, heard):
-            continue
         # A counterpart that only has part of the span matches it less sharply, in
         # proportion; one that matches nearly as well has all of it, whatever the map
-        # says. It is checked wherever the map puts this sound in it, not only where
-        # the search happened to look.
+        # says. It is checked wherever either side of the map puts this sound in it,
+        # not only where the search happened to look; where the map has no place for
+        # it, at every place the search found in it. Where the map shows the
+        # counterpart lacks the span, a modest drop proves it; elsewhere (passages too
+        # quiet to map, or spans shorter than a cell) the counterpart must clearly not
+        # play it.
         mapped = [(twin, int(round((match.seconds + shift) / audio.FRAME_SECONDS)))
                   for shift in sorted({round(s, 1) for s in reference.shifts(edition, match.seconds, heard)})]
-        other = max([found[twin].sharpness if twin in found else 0.0] +
-                    [m.sharpness for m in (reference.matcher.confirm(samples, mapped) if mapped else [])])
-        if other < PARTIAL * match.sharpness:
+        here = ([found[twin]] if twin in found else []) + (reference.matcher.confirm(samples, mapped) if mapped else [])
+        anywhere = here or [m for m in matches if m.edition == twin]
+        other = max([m.sharpness for m in anywhere], default=0.0)
+        share = PARTIAL if reference.span_is_unique(edition, match.seconds, heard) else ABSENT_SHARE
+        if other < share * match.sharpness:
             answer["edition"] = reference.editions[edition].label
             answer["places"] = [_place(reference, match)]
             return answer
+        if here:  # the edition stays open: give the counterpart's place that matches best
+            found[twin] = max(here, key=lambda m: m.sharpness)
     answer["edition"] = None
     answer["places"] = [_place(reference, m) for m in found.values()]
     if len(found) == 1:

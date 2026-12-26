@@ -71,6 +71,13 @@ def test_sound_only_one_edition_has_names_it(film):
     assert answer["places"][0]["position"] == pytest.approx(48.0, abs=0.05)
 
 
+def test_sound_too_short_for_the_map_is_still_named_when_the_other_edition_lacks_it(film):
+    reference, _, extended = film
+    answer = listen.identify(reference, _heard(extended, 41.0, 2))  # within no whole 2 s cell of the added scene
+    assert answer["sure"] and answer["edition"] == "extended"
+    assert [p["position"] for p in answer["places"]] == [pytest.approx(41.0, abs=0.05)]
+
+
 def test_playing_on_through_a_splice_names_the_edition_without_the_insert(film):
     reference, theatrical, _ = film
     answer = listen.identify(reference, _heard(theatrical, 33.0, 14))
