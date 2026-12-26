@@ -25,6 +25,7 @@ CLEAR = 3.0           # how far it must stand above any other place
 UNIQUE_CELL = 2.0     # seconds per cell of the shared-sound map
 PARTIAL = 0.8         # the counterpart must match less sharply than this share of the best for the edition to be named
 ABSENT_SHARE = 0.3    # or this share, where the map cannot show the counterpart lacks the sound
+PRESENT = 4.0         # a counterpart match below this could be chance (random places reach 4.2), so cannot be placed
 SPLICE = 0.1          # seconds two shared cells must sit apart in the counterpart to be a splice
 TOLERANCE = 4.0       # seconds shared runs may overlap in the counterpart and still be in order
 HEARD_MAX = 20.0      # seconds of the latest sound a listener matches
@@ -155,6 +156,9 @@ def identify(reference: Reference, samples: np.ndarray) -> dict:
             answer["edition"] = reference.editions[edition].label
             answer["places"] = [_place(reference, match)]
             return answer
+        if other < PRESENT:  # too faint to rule out, too faint to place
+            return {"heard_seconds": answer["heard_seconds"], "sure": False,
+                    "reason": "the other edition may have this sound, but too faintly to place it"}
         if here:  # the edition stays open: give the counterpart's place that matches best
             found[twin] = max(here, key=lambda m: m.sharpness)
     answer["edition"] = None
