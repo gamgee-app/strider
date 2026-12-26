@@ -25,6 +25,7 @@ CLEAR = 3.0           # how far it must stand above any other place
 UNIQUE_CELL = 2.0     # seconds per cell of the shared-sound map
 PARTIAL = 0.8         # the counterpart must match less sharply than this share of the best for the edition to be named
 ABSENT_SHARE = 0.3    # or this share, where the map cannot show the counterpart lacks the sound
+EVIDENT = 5.0         # sharpness the stretch that proves an edition must reach on its own
 PRESENT = 4.0         # a counterpart match below this could be chance (random places reach 4.2), so cannot be placed
 SPLICE = 0.1          # seconds two shared cells must sit apart in the counterpart to be a splice
 TOLERANCE = 4.0       # seconds shared runs may overlap in the counterpart and still be in order
@@ -73,25 +74,37 @@ class Reference:
         near = r[(r[:, 0] >= start - MAP_WINDOW) & (r[:, 0] <= start + length)]
         return sorted({(int(e), round(float(d), 1)) for _, e, d in near})
 
-    def span_is_unique(self, edition: int, start: float, length: float) -> bool:
-        """Whether the counterpart cannot have played this span without a break: the span
-        covers a whole cell of sound the counterpart lacks, or a splice, where shared
-        cells sit at different places in the counterpart. A cell at a splice may carry
-        the shift of the sound beside it, so a splice needs two whole cells either side."""
+    def evidence(self, edition: int, start: float, length: float) -> list[tuple[float, float]]:
+        """Stretches of the span, as (start, seconds) in this edition, that the
+        counterpart cannot have played without a break: the longest run of whole
+        cells of sound the counterpart lacks, or else the two runs of shared cells
+        either side of a splice, where they sit at different places in the
+        counterpart. A cell at a splice may carry the shift of the sound beside it,
+        so each run needs two whole cells. Empty when the span has neither."""
         e = self.editions[edition]
         first = max(int(np.ceil(start / UNIQUE_CELL)), 0)
         last = min(int((start + length) // UNIQUE_CELL), len(e.cells))  # cells [first, last) lie wholly inside
-        cells, shifts = e.cells[first:last], e.shift[first:last]
-        if np.any(cells == 0):
-            return True
-        runs = []  # [shift, cells] for each run of shared cells at one shift
-        for cell, shift in zip(cells, shifts):
-            if cell == 1 and runs and abs(shift - runs[-1][0]) <= SPLICE:
-                runs[-1][1] += 1
-            elif cell == 1:
-                runs.append([shift, 1])
-        solid = [shift for shift, count in runs if count >= 2]
-        return len(solid) > 1 and max(solid) - min(solid) > SPLICE
+        own = []  # [first cell, cells] for each run of cells only this edition has
+        runs = []  # [shift, first cell, last cell] for each run of shared cells at one shift
+        for c in range(first, last):
+            if e.cells[c] == 0:
+                if own and own[-1][0] + own[-1][1] == c:
+                    own[-1][1] += 1
+                else:
+                    own.append([c, 1])
+            elif e.cells[c] == 1:
+                if runs and abs(e.shift[c] - runs[-1][0]) <= SPLICE:
+                    runs[-1][2] = c
+                else:
+                    runs.append([e.shift[c], c, c])
+        if own:
+            c, n = max(own, key=lambda run: run[1])
+            return [(c * UNIQUE_CELL, n * UNIQUE_CELL)]
+        solid = [run for run in runs if run[2] - run[1] >= 1]
+        for before, after in zip(solid, solid[1:]):
+            if abs(after[0] - before[0]) > SPLICE:
+                return [(run[1] * UNIQUE_CELL, (run[2] - run[1] + 1) * UNIQUE_CELL) for run in (before, after)]
+        return []
 
 
 def identify(reference: Reference, samples: np.ndarray) -> dict:
@@ -151,8 +164,24 @@ def identify(reference: Reference, samples: np.ndarray) -> dict:
         here = ([found[twin]] if twin in found else []) + (reference.matcher.confirm(samples, mapped) if mapped else [])
         anywhere = here or [m for m in matches if m.edition == twin]
         other = max([m.sharpness for m in anywhere], default=0.0)
-        share = PARTIAL if reference.span_is_unique(edition, match.seconds, heard) else ABSENT_SHARE
-        if other < share * match.sharpness:
+        evidence = reference.evidence(edition, match.seconds, heard)
+        # A whole recording can match an edition more sharply than the one playing when
+        # the other's version of a stretch is sparser, and the map's edges are rough, so
+        # each stretch that tells them apart must itself be heard in this edition. Sound
+        # the map says only this edition has must also match more sharply here than at
+        # any place the map gives for its surroundings in the counterpart; each side of
+        # a splice is in the counterpart too, and what it proves is that they are heard
+        # one after the other.
+        shifts = sorted({round(s, 1) for s in reference.shifts(edition, match.seconds, heard)})
+        heard_there = True
+        for at, seconds in evidence:
+            part = samples[max(int((at - match.seconds) * audio.SAMPLE_RATE), 0):
+                           int((at - match.seconds + seconds) * audio.SAMPLE_RATE)]
+            only_here = reference.editions[edition].cells[int(at // UNIQUE_CELL)] == 0
+            places = [(edition, at)] + ([(twin, at + shift) for shift in shifts] if only_here else [])
+            own, *there = reference.matcher.confirm(part, [(e, int(round(x / audio.FRAME_SECONDS))) for e, x in places])
+            heard_there &= own.sharpness >= EVIDENT and all(m.sharpness < PARTIAL * own.sharpness for m in there)
+        if other < (PARTIAL if evidence else ABSENT_SHARE) * match.sharpness and heard_there:
             answer["edition"] = reference.editions[edition].label
             answer["places"] = [_place(reference, match)]
             return answer
