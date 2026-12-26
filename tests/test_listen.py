@@ -104,3 +104,35 @@ def test_sound_from_no_film_is_not_placed(film):
     reference, _, _ = film
     noise = _music(6, 99)
     assert not listen.identify(reference, noise)["sure"]
+
+
+@pytest.fixture(scope="module")
+def trimmed(tmp_path_factory):
+    """Editions of 60 s where the extended lacks 0.1 s of the theatrical at 30 s: too
+    little for the map of shared sound to show, as when a release trims a few frames."""
+    folder = tmp_path_factory.mktemp("trimmed")
+    theatrical = _music(60, 3)
+    extended = np.concatenate([theatrical[:30 * RATE], theatrical[int(30.1 * RATE):]])
+    _write(folder / "theatrical.wav", theatrical)
+    _write(folder / "extended.wav", extended)
+    manifest = folder / "manifest.json"
+    manifest.write_text(json.dumps([
+        {"film": "Test", "imdb": "tt0", "label": "theatrical", "path": str(folder / "theatrical.wav")},
+        {"film": "Test", "imdb": "tt0", "label": "extended", "path": str(folder / "extended.wav")}]))
+    listen.build_reference(str(manifest), str(folder / "reference.npz"))
+    return listen.Reference(str(folder / "reference.npz")), theatrical, extended
+
+
+@pytest.mark.parametrize("label", ["theatrical", "extended"])
+def test_a_recording_spanning_a_trim_of_a_few_frames_names_the_edition_by_its_timing(trimmed, label):
+    reference, theatrical, extended = trimmed
+    samples = theatrical if label == "theatrical" else extended
+    answer = listen.identify(reference, _heard(samples, 22.0, 16))
+    assert answer["sure"] and answer["edition"] == label
+    assert answer["places"][0]["position"] == pytest.approx(22.0, abs=0.05)
+
+
+def test_sound_before_a_trim_names_no_edition(trimmed):
+    reference, theatrical, _ = trimmed
+    answer = listen.identify(reference, _heard(theatrical, 10.0, 16))
+    assert answer["sure"] and answer["edition"] is None

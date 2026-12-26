@@ -17,7 +17,7 @@
 
 Usage:
   python tests/audio/timing.py first REFERENCE PCMS TALK PARTY CONDITIONS PER_EDITION OUT.jsonl
-  python tests/audio/timing.py edition REFERENCE PCMS TALK PARTY CONDITION EDITION OUT.jsonl [--check N] [--step S]
+  python tests/audio/timing.py edition REFERENCE PCMS TALK PARTY CONDITION EDITION OUT.jsonl [--check N] [--step S] [--redo-jumps]
   python tests/audio/timing.py report REFERENCE FIRST.jsonl[,...] EDITION.jsonl[,...]
 PCMS is a comma-separated list of the editions' sound as mono 16 kHz s16le, in the
 reference's order, decoded as the reference was (see audio.decode)."""
@@ -73,11 +73,20 @@ def first(reference, pcms, talk, party, conditions, per_edition, out):
                     f.flush()
 
 
+def _spans_jump(e, start, length):
+    """Whether a span has PART seconds of sound either side of a timing jump big enough to use."""
+    j = e.jumps
+    return bool(np.any((np.abs(j[:, 3] - j[:, 2]) >= listen.JUMP_USE) & (j[:, 0] - start >= listen.PART)
+                       & (start + length - j[:, 1] >= listen.PART)))
+
+
 def _solid(e, start, length):
-    """Whether a span lies wholly in sound the counterpart shares at one shift."""
+    """Whether a span lies wholly in sound the counterpart shares at one shift, with no
+    timing jump in it to see."""
     first_cell, last_cell = int(start // listen.UNIQUE_CELL), int(np.ceil((start + length) / listen.UNIQUE_CELL))
     cells, shift = e.cells[max(first_cell, 0):last_cell], e.shift[max(first_cell, 0):last_cell]
-    return len(cells) > 0 and bool(np.all(cells == 1)) and float(np.ptp(shift)) <= listen.SPLICE
+    return (len(cells) > 0 and bool(np.all(cells == 1)) and float(np.ptp(shift)) <= listen.SPLICE
+            and not _spans_jump(e, start, length))
 
 
 def _inside(e, t):
@@ -86,7 +95,7 @@ def _inside(e, t):
     return len(cells) > 0 and bool(np.all(cells == 0))
 
 
-def edition(reference, pcms, talk, party, name, e, out, check=0, step=STEP):
+def edition(reference, pcms, talk, party, name, e, out, check=0, step=STEP, redo_jumps=False):
     room_bank, noises = simulate.rooms(40, seed=3), _noises(talk, party)
     sound = np.memmap(pcms.split(",")[e], np.int16, "r")
     truth = reference.editions[e]
@@ -103,7 +112,10 @@ def edition(reference, pcms, talk, party, name, e, out, check=0, step=STEP):
         done = {round(json.loads(line)["t"], 1) for line in list(open(out))[1:]}
     except (FileNotFoundError, KeyError, ValueError):
         pass
-    todo = [t for t in todo if round(t, 1) not in done]
+    if redo_jumps:  # answer again every window that spans a timing jump; later rows replace earlier ones
+        todo = [t for t in todo if any(_spans_jump(truth, t - n, n) for n in LENGTHS if t >= n)]
+    else:
+        todo = [t for t in todo if round(t, 1) not in done]
     with open(out, "a" if done else "w") as f:
         if not done:
             f.write(json.dumps({"cond": name, "edition": e, "mode": mode, "ends": len(ends), "skipped": len(skipped),
@@ -124,22 +136,31 @@ def edition(reference, pcms, talk, party, name, e, out, check=0, step=STEP):
 
 
 def earliest(e, start):
-    """Seconds from a start until the sound heard can prove the edition, by the map:
-    the first cell only this edition has, or the first splice, plus EVIDENCE."""
+    """Seconds from a start until the sound heard can prove the edition, by the map and
+    the timing jumps: the first cell only this edition has, the first splice, or the
+    first jump with sound heard before it, plus EVIDENCE to hear it."""
+    found = []
     c0 = int(start // listen.UNIQUE_CELL)
     previous = None  # shift of the last shared cell heard
     for c in range(c0, len(e.cells)):
         if e.cells[c] == 0:
-            return max(c * listen.UNIQUE_CELL - start, 0) + EVIDENCE
+            found.append(max(c * listen.UNIQUE_CELL - start, 0) + EVIDENCE)
+            break
         if e.cells[c] == 1:
             if previous is not None and abs(e.shift[c] - previous) > listen.SPLICE:
-                return c * listen.UNIQUE_CELL - start + EVIDENCE
+                found.append(c * listen.UNIQUE_CELL - start + EVIDENCE)
+                break
             previous = e.shift[c]
-    return None
+    j = e.jumps
+    usable = (np.abs(j[:, 3] - j[:, 2]) >= listen.JUMP_USE) & (j[:, 0] - start >= EVIDENCE)
+    if usable.any():
+        found.append(float(j[usable, 1].min()) - start + EVIDENCE)
+    return min(found) if found else None
 
 
 def edition_times(reference, runs):
-    """(edition, start, tool seconds or None, earliest seconds or None, wrong) for starts every three window steps."""
+    """(edition, start, tool seconds or None, earliest seconds or None, wrong) for starts
+    every three window steps. A window answered again replaces its earlier answer."""
     out = []
     for header, rows in runs:
         e, truth = header["edition"], reference.editions[header["edition"]]
@@ -247,7 +268,8 @@ def main():
         first(reference, *sys.argv[3:7], int(sys.argv[7]), sys.argv[8])
     elif mode == "edition":
         option = lambda flag, default: type(default)(sys.argv[sys.argv.index(flag) + 1]) if flag in sys.argv else default
-        edition(reference, *sys.argv[3:6], sys.argv[6], int(sys.argv[7]), sys.argv[8], option("--check", 0), option("--step", STEP))
+        edition(reference, *sys.argv[3:6], sys.argv[6], int(sys.argv[7]), sys.argv[8], option("--check", 0), option("--step", STEP),
+                "--redo-jumps" in sys.argv)
     else:
         report(reference, sys.argv[3].split(","), sys.argv[4].split(","))
 

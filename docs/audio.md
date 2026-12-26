@@ -1,8 +1,8 @@
 # Which edition is playing, by ear
 
-`strider listen` hears the film through a microphone and says which film is playing, where, and which edition, as soon as the sound proves it. From a random point in any film, film and position come after a median of 3 seconds of listening in a TV room (90% within 7 seconds), and 6 seconds over a party as loud as the film. The edition comes when the sound first proves it, a median of 2.5 minutes in a TV room (90% within 10 minutes), because most of each film sounds the same in both editions. The sound itself cannot prove it sooner than a median of 2.3 minutes.
+`strider listen` hears the film through a microphone and says which film is playing, where, and which edition, as soon as the sound proves it. From a random point in any film, film and position come after a median of 3 seconds of listening in a TV room (90% within 7 seconds), and 6 seconds over a party as loud as the film. The edition comes when the sound first proves it, a median of 2.4 minutes in a TV room (90% within 9.6 minutes), because most of each film sounds the same in both editions. The sound itself cannot prove it sooner than a median of 2.2 minutes. Besides added scenes and splices, the listener uses every timing jump between the editions, down to a single film frame (42 ms) trimmed or added: once it knows where it is, it checks whether the sound either side of each jump runs on unbroken or shifts as the other edition's would.
 
-It never guesses. When the sound is too faint, too noisy, or could come from more than one place, it says it is not sure yet and keeps listening. In shared scenes it gives the position in both editions until the editions part. Across every simulated recording below, 12,336 answers in all, 8,102 were sure and none was wrong.
+It never guesses. When the sound is too faint, too noisy, or could come from more than one place, it says it is not sure yet and keeps listening. In shared scenes it gives the position in both editions until the editions part. Across every simulated recording below, 12,336 answers in all, 8,102 were sure and none was wrong, rechecked with the timing jumps in use.
 
 The rest covers how it works, how it was measured, how fast it is, and where it falls short.
 
@@ -31,6 +31,7 @@ Themes that are only similar (the same melody in a new arrangement, key or tempo
 3. **The best places are confirmed.** The 40 best offsets in each edition are rescored against the same place shifted by 0.13 to 0.64 seconds. A true alignment is a sharp spike; sustained music or noise that merely resembles the recording scores about as well at any shift. The spike's height over the shifted scores, in standard deviations, is the match's sharpness.
 4. **Sure or not.** A place is reported only when its sharpness is at least 8 and at least 3 above any place that is not the same sound. Sound from no film at all never scored above 5.3. Reused cues and lookalike passages fall under the second rule: the answer is "not sure yet" until the recording runs long enough to tell them apart.
 5. **Which edition.** Each edition's sound is mapped in 2-second cells as shared with its counterpart, its own, or unknown (passages too quiet to judge). The counterpart is then scored wherever the map puts this sound in it and wherever the search found anything in it. The edition is named when the recording covers a whole cell of its own sound or a splice (shared cells that sit at different places in the counterpart) and the counterpart matches less than 0.8 times as sharply; or, without that map evidence, when the counterpart matches less than 0.3 times as sharply. If the counterpart matches more weakly than chance allows (sharpness under 4) but not weakly enough to rule it out, the answer is "not sure yet". The stretch that carries the evidence must also be heard in the edition being named: its own sound must match there on its own (sharpness 5 or more) and more sharply than at the counterpart's nearby places, and both sides of a splice must match. Without that check a sparse stretch in the other edition could make the whole recording match the wrong edition more sharply, which happened in 3 of about 12,000 windows heard in a simulated TV room before the check was added. On identical audio the counterpart never fell below 0.49 times the best in 200 noisy recordings (median 0.89), while sound the counterpart lacks scored 0.13 to 0.35.
+6. **Timing jumps.** Before the map rule, the edition is also checked by timing. When the reference is built, the waveforms of each edition pair are cross-correlated every half second to find their exact offset, and every place it changes and then holds for 4 seconds on each side is stored as a jump, if the matcher sees the same jump within 12 ms in the clean sound. A recording that has at least 3 seconds either side of a jump of 40 ms or more is located to a fraction of a frame on each side. If this edition is playing, the sound after the jump sits where it would without a break; if the counterpart is playing, it sits shifted by the jump. The measured shift must be within 30 ms of one prediction (35% of the jump, when that is less), and the sound must match there at least 2 sharper than at the other. Both editions' sides of the jump must give the same verdict, because at some one-frame jumps only part of the sound moves and a noisy recording then looks unbroken from both sides; a jump of a quarter second or more, which moves all the sound by many frames, is settled from one side. Without the two-sided rule 9 of about 2,900 verdicts were wrong in a stress test; with it none was.
 
 Positions are on the timeline of the 2160p remuxes, the same timeline as Gamgee's chapter and difference data. Other releases play the same sound a few seconds earlier or later (the Amazon WEB-DL about 2 s, the older extended Blu-ray up to 5 s after a gap), which the seekcheck work already found; the listener reports where the sound is in the reference, so a player on another release would need its own offset applied, or a reference built from that release.
 
@@ -104,27 +105,39 @@ By edition, over all conditions, the six editions are alike: median 3 s, p90 10 
 
 ### Edition: minutes, close to what the sound allows
 
-A start every 12 s across each whole film in a TV room (6,402 starts), and every 24 s with a party as loud as the film (3,203 starts). Only these two rooms were run for the edition, as each takes about an hour on the orb's 4 cores; for film and place the other conditions fall between them or close to the TV room. Next to them is the earliest point the sound allows, from the map: the moment the sound heard first includes sound only this edition has, or passes a splice, plus 1 second to hear it.
+A start every 12 s across each whole film in a TV room (6,402 starts), and every 24 s with a party as loud as the film (3,203 starts). Only these two rooms were run for the edition, as each takes about an hour on the orb's 4 cores; for film and place the other conditions fall between them or close to the TV room. Next to them is the earliest point the sound allows: the moment the sound heard first includes sound only this edition has, passes a splice, or passes a timing jump of 40 ms or more with sound heard before it, plus 1 second to hear it.
 
-| Edition | TV room median | p90 | p95 | max | never | Party median | p90 | Earliest median | p90 | p95 | max |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| Fellowship theatrical | 3.6 min | 12.2 | never | 15.0 | 65 of 888 | 4.9 | 22.1 | 3.1 | 9.7 | 11.5 | 14.9 |
-| Fellowship extended | 2.1 | 9.1 | 11.1 | 14.9 | 0 | 2.3 | 9.9 | 2.0 | 9.1 | 11.1 | 14.8 |
-| Two Towers theatrical | 2.9 | 10.1 | 13.6 | 19.5 | 14 of 893 | 3.5 | 12.5 | 2.6 | 9.0 | 11.0 | 14.6 |
-| Two Towers extended | 1.8 | 8.0 | 9.9 | 14.9 | 2 | 2.0 | 8.3 | 1.6 | 7.8 | 9.8 | 14.9 |
-| Return of the King theatrical | 3.2 | 21.0 | 31.0 | 40.4 | 3 | 4.1 | 22.7 | 3.0 | 20.7 | 30.7 | 40.3 |
-| Return of the King extended | 1.9 | 15.0 | 28.2 | 41.2 | 0 | 2.0 | 15.1 | 1.9 | 14.9 | 28.1 | 41.1 |
-| All | 2.5 | 10.4 | 18.0 | 41.2 | 84 of 6,402 | 2.9 | 13.9 | 2.3 | 9.6 | 13.9 | 41.1 |
+| Edition | TV room median | p90 | p95 | max | never | Party median | p90 | never | Earliest median | p90 | p95 | max |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Fellowship theatrical | 3.3 min | 9.9 | 11.6 | 15.0 | 12 of 888 | 4.5 | 18.0 | 6 of 444 | 3.1 | 9.7 | 11.5 | 14.9 |
+| Fellowship extended | 2.1 | 8.7 | 10.5 | 14.9 | 0 | 2.3 | 9.9 | 0 | 1.9 | 8.6 | 10.3 | 14.8 |
+| Two Towers theatrical | 2.7 | 9.1 | 11.3 | 14.7 | 14 of 893 | 3.3 | 12.5 | 28 of 447 | 2.5 | 9.0 | 11.0 | 14.6 |
+| Two Towers extended | 1.6 | 7.9 | 9.9 | 14.9 | 2 | 2.0 | 8.3 | 1 | 1.4 | 7.8 | 9.8 | 14.9 |
+| Return of the King theatrical | 3.1 | 21.0 | 31.0 | 40.4 | 3 | 4.0 | 22.7 | 2 | 2.9 | 20.7 | 30.7 | 40.3 |
+| Return of the King extended | 1.9 | 15.0 | 28.2 | 41.2 | 0 | 2.0 | 15.1 | 0 | 1.8 | 14.9 | 28.1 | 41.1 |
+| All | 2.4 | 9.6 | 14.0 | 41.2 | 31 of 6,402 | 2.8 | 12.9 | 37 of 3,203 | 2.2 | 9.5 | 13.8 | 41.1 |
 
-The shortest time was the shortest window measured, 8 seconds, from starts inside an added scene. The mean was 4.3 minutes in a TV room and 5.1 with a party. The sound never proves the edition after the last splice of a theatrical edition (12 Fellowship starts and 13 Two Towers starts in the TV room run), which is why "never" is not zero even for the earliest point. Return of the King has the longest waits because it has the longest unbroken shared stretches, up to 41 minutes. The rule `identify` applies to the map is within 0.1 minutes of the earliest point on perfect audio, so the gap in a room is noise, not the rule.
+The shortest time was the shortest window measured, 8 seconds, from starts inside an added scene. The mean was 4.2 minutes in a TV room and 5.0 with a party. The sound never proves the edition after the last difference of a theatrical edition (12 Fellowship starts, 13 Two Towers starts and 2 Return of the King starts in the TV room run), which is why "never" is not zero even for the earliest point. Return of the King has the longest waits because it has the longest unbroken shared stretches, up to 41 minutes with no added scene, splice or jump. In a TV room the tool is within 0.2 minutes of the earliest point at the median and p90, and nearly all of its "never" starts are ones the sound itself cannot settle.
 
-### The edition can come only a little sooner from the sound
+### Timing jumps bring the edition sooner in the tail
 
-The tool is within 0.2 minutes (median) of the earliest point in a TV room. The gap is in the tail, and almost all of it is theatrical editions in noise. A splice proves a theatrical edition only while it sits near the middle of the 20 seconds being matched, for about two answers; if noise spoils both, the listener waits for the next splice, often minutes later. The splice at 2:55:12 in Fellowship theatrical was missed this way by 52 TV-room starts. Once the position is known, the map says when each splice will pass, so the listener could match a window centred on it. That should bring theatrical times in noise close to the earliest point (p90 9 to 21 minutes instead of 10 to 23); this is an estimate, not measured. It would not change the median.
+The 2-second map sees added scenes and splices, but not every place where one edition trims or adds a few frames. The timing jumps do. Between the theatrical and extended remuxes there are 52 jumps in The Fellowship of the Ring, 65 in The Two Towers and 56 in The Return of the King. 155 of them are 40 ms or more and are used; 20 of those are under 0.1 s, down to a single frame, and 32 are at places the map shows no difference. The 18 under 40 ms are left alone, as a noisy recording cannot measure them reliably. Many Two Towers jumps come in pairs a few seconds apart that move the sound one frame forward and back.
 
-Two other sources of difference in the sound do not help. Half the shared stretches of Fellowship differ between editions as mono waveforms, but their spectrogram peaks are the same: a recording matches the other edition at a median 0.82 to 0.87 of its own sharpness, just as where the waveforms are identical. In The Two Towers only 9% of shared stretches differ that much. A level difference alone does not move spectrogram peaks, which are the loudest points of each small patch.
+| | Before timing jumps | With timing jumps |
+|---|---|---|
+| TV room, median | 2.5 min | 2.4 min |
+| TV room, p90 / p95 | 10.4 / 18.0 min | 9.6 / 14.0 min |
+| TV room, never named | 84 of 6,402 | 31 of 6,402 |
+| Fellowship theatrical, TV room p90 / never | 12.2 min / 65 | 9.9 min / 12 |
+| Party, median / p90 | 2.9 / 13.9 min | 2.8 / 12.9 min |
+| Party, never named | 63 of 3,203 | 37 of 3,203 |
+| Earliest the sound allows, median / p90 | 2.3 / 9.6 min | 2.2 / 9.5 min |
 
-Clues from outside the sound can name the edition at once: the edition the app last heard, the edition the user chose, or how long the film has been playing. One hour into The Two Towers theatrical is 1:19:49 into the extended, so a viewer who started at the beginning and has not skipped gives the edition away by the clock. A likely edition with a confidence before the sound proves it needs one of these clues; the shared sound itself carries none.
+The median barely moves, because most jumps sit next to a splice the map already had. The gain is in the tail, almost all of it theatrical editions in noise. A splice proves a theatrical edition only while the latest 20 seconds still hold both sides of it, and noise could spoil those few answers; then the listener waited for the next splice, sometimes many minutes later (52 TV-room starts missed the splice at 2:55:12 in Fellowship theatrical). A jump gives another chance at each such place, and more places to be proven.
+
+The timing rule was stress-tested on its own: 8 recordings across each usable jump from each edition, in five rooms (TV room, a party as loud as the film and 5 dB louder, pink noise, and a whisper), each judged from both editions' places. Of 13,360 verdicts, 7,509 named the right edition, the rest said nothing, and **none was wrong**, including 561 right on jumps under 0.1 s. In the TV room 75% of verdicts were decided; with a party 5 dB louder, 41%.
+
+Two other differences in the sound do not help. Half the shared stretches of Fellowship differ between editions as mono waveforms, but their spectrogram peaks are the same: a recording matches the other edition at a median 0.82 to 0.87 of its own sharpness, just as where the waveforms are identical. A level difference alone does not move spectrogram peaks, which are the loudest points of each small patch. So in the shared stretches with no jump, up to 41 minutes at a time, nothing a microphone hears separates the editions.
 
 ## Speed
 
@@ -132,7 +145,7 @@ One answer takes a median of 0.2 to 0.4 seconds of CPU time for 2 to 15 seconds 
 
 ## Where it falls short
 
-- **The edition takes minutes.** Shared scenes cannot name it. In a TV room it came a median of 2.5 minutes in, 90% within 10 minutes. From starts in the last 13 minutes of Fellowship theatrical, or the last 3 of Two Towers theatrical, it never came. An app that needs it sooner should use the clues from outside the sound above.
+- **The edition takes minutes.** Shared scenes with no jump in them cannot name it, and from the microphone alone nothing else can. In a TV room it came a median of 2.4 minutes in, 90% within 9.6 minutes, close to the 2.2 and 9.5 the sound allows. From starts after the last difference of a theatrical edition, in the last 3 minutes of Fellowship and Two Towers and the last minute of Return of the King, it never comes. Over a party, Two Towers theatrical was still not named from 28 of 447 starts, against 13 the sound cannot settle.
 - **Noise makes it wait, not guess.** Over a party 5 dB louder than the film, a fifth of recordings were still not sure after 15 seconds.
 - **Sound repeated within a film** can stay ambiguous for longer than 15 seconds; the answer then stays "not sure".
 - **Other releases** are placed on the remux timeline, 0 to 5 seconds from their own clock. Matching a viewer's own release to the second needs that release's offset, or a reference built from it.

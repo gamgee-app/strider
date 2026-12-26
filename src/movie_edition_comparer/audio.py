@@ -230,6 +230,27 @@ class Matcher:
         matches.sort(key=lambda m: -m.sharpness)
         return matches
 
+    def locate(self, samples: np.ndarray, edition: int, guesses: list[float], reach: int = 6) -> tuple[float, float]:
+        """Where in an edition the recording lines up best, in seconds to a fraction of a
+        frame, searching `reach` frames either side of each guess (seconds); and how
+        sharply it matches there. The hit count peaks over about three frames, so the
+        top three give the peak between frames."""
+        frames, bins, _, length = self._prepare(samples)
+        if len(frames) == 0:
+            return guesses[0], 0.0
+        entries = _entries(bitmap(frames, bins, length))
+        near = np.unique(np.concatenate([np.arange(g - reach, g + reach + 1) for g in
+                                         (int(round(x / FRAME_SECONDS)) for x in guesses)]))
+        hits = self._hits(edition, entries, near).astype(np.float64)
+        best = int(np.argmax(hits))
+        step = 0.0
+        if 0 < best < len(near) - 1 and near[best + 1] - near[best - 1] == 2:
+            curve = hits[best - 1] - 2 * hits[best] + hits[best + 1]
+            step = 0.5 * (hits[best - 1] - hits[best + 1]) / curve if curve < 0 else 0.0
+        shifted = self._hits(edition, entries, near[best] + NULL_SHIFTS).astype(np.float64)
+        spread = max(shifted.std(), np.sqrt(max(shifted.mean(), 1.0)))
+        return (near[best] + step) * FRAME_SECONDS, float((hits[best] - shifted.mean()) / spread)
+
     def confirm(self, samples: np.ndarray, places: list[tuple[int, int]]) -> list[Match]:
         """How sharply the recording matches each (edition, frame), looking a few frames either side."""
         frames, bins, _, length = self._prepare(samples)
