@@ -11,14 +11,23 @@
             Window ends are STEP apart (INSIDE_STEP deep inside edition-only sound).
             Windows that lie wholly in sound both editions share at one shift
             cannot name the edition and are skipped (--check samples them to show it).
-  report    Tables of the listening times, with the earliest the audio allows:
-            from the map, the first moment the sound heard includes sound only
-            this edition has or a splice, plus one second to hear it.
+  difference  For every difference between the editions (each timing jump of JUMP_USE
+            or more, which includes every splice and added scene, and sound only one
+            edition has where the timing does not jump), start listening up to LEAD
+            seconds before it, after the previous difference, and answer once a second
+            as `listen` does (from the moment the editions part, as no earlier answer
+            can name the edition) until AFTER seconds past it: the seconds from that
+            moment until the edition is named.
+  report    Tables of the listening times: to the film and place from the start,
+            and to the edition from the first difference between the editions
+            that plays (sound only this edition has, a splice, or a timing jump),
+            since shared sound cannot name the edition at all.
 
 Usage:
   python tests/audio/timing.py first REFERENCE PCMS TALK PARTY CONDITIONS PER_EDITION OUT.jsonl
   python tests/audio/timing.py edition REFERENCE PCMS TALK PARTY CONDITION EDITION OUT.jsonl [--check N] [--step S] [--redo-jumps]
-  python tests/audio/timing.py report REFERENCE FIRST.jsonl[,...] EDITION.jsonl[,...]
+  python tests/audio/timing.py difference REFERENCE PCMS TALK PARTY CONDITION EDITIONS OUT.jsonl
+  python tests/audio/timing.py report REFERENCE FIRST.jsonl[,...] EDITION.jsonl[,...] [DIFFERENCE.jsonl[,...]]
 PCMS is a comma-separated list of the editions' sound as mono 16 kHz s16le, in the
 reference's order, decoded as the reference was (see audio.decode)."""
 
@@ -37,7 +46,8 @@ LIMIT = 40          # seconds the first-answer run listens before giving up
 STEP = 4.0          # seconds between window ends in the edition run
 INSIDE_STEP = 16.0  # and deep inside sound only this edition has, where any window names it
 LENGTHS = (8, 20)
-EVIDENCE = 1.0      # seconds of edition-only sound, or sound past a splice, the earliest point allows
+LEAD = 20.0         # seconds heard before a difference, at most, in the difference run
+AFTER = 60          # seconds heard after it before giving up
 
 
 def _noises(talk, party):
@@ -71,6 +81,56 @@ def first(reference, pcms, talk, party, conditions, per_edition, out):
                         break
                     f.write(json.dumps(row) + "\n")
                     f.flush()
+
+
+def differences(e):
+    """(where the editions part, where they meet again, kind, jump) for every difference in
+    this edition's timeline, in order: each timing jump of JUMP_USE or more, and each run of
+    sound only this edition has that no jump explains (jump 0)."""
+    j = e.jumps[np.abs(e.jumps[:, 3] - e.jumps[:, 2]) >= listen.JUMP_USE]
+    found = [(float(a), float(b), "cut" if abs(d - c) >= listen.BIG_JUMP else "small jump", abs(float(d - c)))
+             for a, b, c, d, _ in j]
+    own = np.flatnonzero(e.cells == 0)
+    for run in np.split(own, np.flatnonzero(np.diff(own) > 1) + 1) if len(own) else []:
+        a, b = run[0] * listen.UNIQUE_CELL, (run[-1] + 1) * listen.UNIQUE_CELL
+        if not np.any((j[:, 0] < b + 5) & (j[:, 1] > a - 5)):
+            found.append((a, b, "own sound", 0.0))
+    return sorted(found)
+
+
+def difference_run(reference, pcms, talk, party, name, editions, out):
+    room_bank, noises = simulate.rooms(40, seed=3), _noises(talk, party)
+    with open(out, "w") as f:
+        for e in (int(x) for x in editions.split(",")):
+            sound, truth = np.memmap(pcms.split(",")[e], np.int16, "r"), reference.editions[e]
+            previous_end = 0.0
+            for parts, meets, kind, jump in differences(truth):
+                lead = min(LEAD, parts - previous_end)
+                previous_end = max(previous_end, meets)
+                start = parts - lead
+                if lead < 1 or (parts + AFTER) * RATE > len(sound):
+                    continue
+                rng = np.random.default_rng(zlib.crc32(f"{name}{e}{parts:.2f}".encode()))
+                clip = simulate.degrade(sound[int(start * RATE):int((parts + AFTER) * RATE)].astype(np.float32) / 32768,
+                                        simulate.CONDITIONS[name], rng, room_bank, noises)
+                row = {"cond": name, "edition": e, "parts": parts, "kind": kind, "jump": jump, "lead": lead,
+                       "named": None, "wrong": None}
+                # answers before the editions part cannot name the edition, and each answer stands alone
+                for t in range(int(np.ceil(lead)) + 1, int(lead + AFTER) + 1):
+                    begun = max(0, t - 20)
+                    answer = listen.identify(reference, clip[begun * RATE:t * RATE])
+                    if not answer["sure"]:
+                        continue
+                    verdict = evaluate.judge(reference, answer, e, start + begun)
+                    after = round(t - lead, 2)  # seconds after the editions part
+                    if verdict == "wrong":
+                        row["wrong"] = after
+                        break
+                    if verdict == "edition":
+                        row["named"] = after
+                        break
+                f.write(json.dumps(row) + "\n")
+                f.flush()
 
 
 def _spans_jump(e, start, length):
@@ -135,31 +195,32 @@ def edition(reference, pcms, talk, party, name, e, out, check=0, step=STEP, redo
             f.flush()
 
 
-def earliest(e, start):
-    """Seconds from a start until the sound heard can prove the edition, by the map and
-    the timing jumps: the first cell only this edition has, the first splice, or the
-    first jump with sound heard before it, plus EVIDENCE to hear it."""
+def difference(e, start):
+    """(seconds from a start until the first difference between the editions plays, its
+    kind), or None when none plays before the film ends. A difference is sound only this
+    edition has ("added"; 0 when the start is inside it), a splice ("cut"), or a timing
+    jump of JUMP_USE or more ("jump")."""
     found = []
     c0 = int(start // listen.UNIQUE_CELL)
     previous = None  # shift of the last shared cell heard
     for c in range(c0, len(e.cells)):
         if e.cells[c] == 0:
-            found.append(max(c * listen.UNIQUE_CELL - start, 0) + EVIDENCE)
+            found.append((max(c * listen.UNIQUE_CELL - start, 0.0), "added"))
             break
         if e.cells[c] == 1:
             if previous is not None and abs(e.shift[c] - previous) > listen.SPLICE:
-                found.append(c * listen.UNIQUE_CELL - start + EVIDENCE)
+                found.append((c * listen.UNIQUE_CELL - start, "cut"))
                 break
             previous = e.shift[c]
     j = e.jumps
-    usable = (np.abs(j[:, 3] - j[:, 2]) >= listen.JUMP_USE) & (j[:, 0] - start >= EVIDENCE)
+    usable = (np.abs(j[:, 3] - j[:, 2]) >= listen.JUMP_USE) & (j[:, 0] > start)
     if usable.any():
-        found.append(float(j[usable, 1].min()) - start + EVIDENCE)
+        found.append((float(j[usable, 0].min()) - start, "jump"))
     return min(found) if found else None
 
 
 def edition_times(reference, runs):
-    """(edition, start, tool seconds or None, earliest seconds or None, wrong) for starts
+    """(edition, start, tool seconds or None, first difference or None, wrong) for starts
     every three window steps. A window answered again replaces its earlier answer."""
     out = []
     for header, rows in runs:
@@ -180,18 +241,8 @@ def edition_times(reference, runs):
                     tool, wrong = heard, label != truth.label
                     break
                 t += step
-            out.append((e, float(s), tool, earliest(truth, s), wrong))
+            out.append((e, float(s), tool, difference(truth, s), wrong))
     return out
-
-
-def by_rule(e, start, reference_edition_index, reference):
-    """Seconds from a start until the map rule identify uses (evidence over the
-    latest 20 s) finds evidence, on perfect audio, checked every second; None if never."""
-    for heard in np.arange(LENGTHS[0], len(e.cells) * listen.UNIQUE_CELL - start, 1.0):
-        span = min(heard, listen.HEARD_MAX)
-        if reference.evidence(reference_edition_index, start + heard - span, span):
-            return float(heard)
-    return None
 
 
 def _stats(values, censored=0):
@@ -228,37 +279,63 @@ def report(reference, first_paths, edition_paths):
             print(_row(g, _stats([r["sure"] for r in sel if r["sure"]], sum(not r["sure"] for r in sel))))
         print()
     print(_row("all", _stats([r["sure"] for r in rows if r["sure"]], sum(not r["sure"] for r in rows))))
-    print("\n## Edition: minutes of listening until it is named\n")
+    print("\n## Edition: seconds of listening after the first difference until it is named\n")
+    print("Starts with no difference before the film ends are left out; never = a difference played "
+          "but the edition was not named before the film ended.\n")
     runs = {}
     for path in edition_paths:
         lines = [json.loads(line) for line in open(path)]
         runs.setdefault(lines[0]["cond"], []).append((lines[0], lines[1:]))
-    limits = {}
     for cond, group in sorted(runs.items()):
-        print(f"### {cond}\n")
-        print(HEAD.format("Edition"))
-        everything, wrong = [], 0
-        for header, lines in sorted(group, key=lambda x: x[0]["edition"]):
-            times = edition_times(reference, [(header, lines)])
-            wrong += sum(w for *_, w in times)
-            tool = [t for _, _, t, _, w in times if t is not None and not w]
-            print(_row(label(header["edition"]), _stats(tool, sum(t is None for _, _, t, _, _ in times)), 60))
-            everything += times
-            limits[header["edition"]] = header
-        tool = [t for _, _, t, _, w in everything if t is not None and not w]
-        print(_row("all", _stats(tool, sum(t is None for _, _, t, _, _ in everything)), 60))
-        print(f"\nwrong editions named: {wrong}\n")
-    for title, fn in [("Earliest the audio allows (map)", lambda e, s: earliest(reference.editions[e], s)),
-                      ("Map rule on perfect audio", lambda e, s: by_rule(reference.editions[e], s, e, reference))]:
-        print(f"### {title}\n\n" + HEAD.format("Edition"))
-        pooled, never = [], 0
-        for e in sorted(limits):
-            step = limits[e]["step"] if title.startswith("Earliest") else 12.0
-            values = [fn(e, s) for s in np.arange(0, limits[e]["duration"] - 60, 12.0)]
-            ok = [v for v in values if v is not None]
-            pooled += ok; never += len(values) - len(ok)
-            print(_row(label(e), _stats(ok, len(values) - len(ok)), 60))
-        print(_row("all", _stats(pooled, never), 60) + "\n")
+        times = [t for header, lines in sorted(group, key=lambda x: x[0]["edition"])
+                 for t in edition_times(reference, [(header, lines)])]
+        heard = [(e, tool, first, wrong) for e, _, tool, first, wrong in times if first is not None]
+        print(f"### {cond}\n\nwindows every {group[0][0]['step']:.0f} s, the first after {LENGTHS[0]} s of listening; "
+              f"wrong editions named: {sum(w for *_, w in times)}; starts with no difference: {len(times) - len(heard)}\n")
+        for title, key in [("Edition", lambda h: label(h[0])), ("First difference", lambda h: h[2][1])]:
+            print(HEAD.format(title))
+            for g in sorted({key(h) for h in heard}):
+                print(_row(g, _row_stats([h for h in heard if key(h) == g])))
+            print()
+        print(_row("all", _row_stats(heard)) + "\n")
+
+
+def difference_report(reference, paths):
+    """Seconds from each difference until the edition is named, by room, kind and size,
+    and for jumps under 2 s the soonest the timing check can see them: PART seconds
+    after the stretch where the editions part ends."""
+    rows = [json.loads(line) for path in paths for line in open(path)]
+    print("\n## Edition: seconds after each difference until it is named\n")
+    print(f"never = not named within {AFTER} s; soonest = median seconds until PART s past the stretch where "
+          "the editions part, for jumps under 2 s\n")
+
+    def soonest(r):
+        j = reference.editions[r["edition"]].jumps
+        row = j[np.abs(j[:, 0] - r["parts"]) < 0.01]
+        # an added scene names the edition by its own sound, long before the scene ends
+        return float(row[0, 1] - row[0, 0] + listen.PART) if len(row) and 0 < r["jump"] < 2 else None
+    size = lambda r: ("sound only one edition has" if r["kind"] == "own sound" else
+                      "jump under 0.1 s" if r["jump"] < 0.1 else "jump 0.1 to 0.25 s" if r["jump"] < listen.BIG_JUMP else
+                      "jump 0.25 to 2 s" if r["jump"] < 2 else "added or removed scene (2 s or more)")
+    for cond in sorted({r["cond"] for r in rows}):
+        sel = [r for r in rows if r["cond"] == cond]
+        print(f"### {cond}\n\nwrong editions named: {sum(r['wrong'] is not None for r in sel)} of {len(sel)}\n")
+        print(HEAD.format("Difference").replace("starts", "differences").replace("never |", "never | soonest |")
+              .replace("|---|---|---|---|---|---|---|---|---|", "|---|---|---|---|---|---|---|---|---|---|"))
+        for g in sorted({size(r) for r in sel}):
+            group = [r for r in sel if size(r) == g and r["wrong"] is None]
+            limits = [v for v in map(soonest, group) if v is not None]
+            print(_row(g, _stats([max(r["named"], 0) for r in group if r["named"] is not None],
+                                 sum(r["named"] is None for r in group))) + (f" {np.median(limits):.0f} |" if limits else " |"))
+        group = [r for r in sel if r["wrong"] is None]
+        print(_row("all", _stats([max(r["named"], 0) for r in group if r["named"] is not None],
+                                 sum(r["named"] is None for r in group))) + " |\n")
+
+
+def _row_stats(heard):
+    """Listening-time summary of (edition, tool seconds, first difference, wrong) rows, from the difference."""
+    return _stats([max(tool - first[0], 0.0) for _, tool, first, wrong in heard if tool is not None and not wrong],
+                  sum(tool is None for _, tool, _, _ in heard))
 
 
 def main():
@@ -266,12 +343,16 @@ def main():
     reference = listen.Reference(sys.argv[2])
     if mode == "first":
         first(reference, *sys.argv[3:7], int(sys.argv[7]), sys.argv[8])
+    elif mode == "difference":
+        difference_run(reference, *sys.argv[3:9])
     elif mode == "edition":
         option = lambda flag, default: type(default)(sys.argv[sys.argv.index(flag) + 1]) if flag in sys.argv else default
         edition(reference, *sys.argv[3:6], sys.argv[6], int(sys.argv[7]), sys.argv[8], option("--check", 0), option("--step", STEP),
                 "--redo-jumps" in sys.argv)
     else:
         report(reference, sys.argv[3].split(","), sys.argv[4].split(","))
+        if len(sys.argv) > 5:
+            difference_report(reference, sys.argv[5].split(","))
 
 
 if __name__ == "__main__":

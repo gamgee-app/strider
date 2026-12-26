@@ -26,7 +26,8 @@ UNIQUE_CELL = 2.0     # seconds per cell of the shared-sound map
 PARTIAL = 0.8         # the counterpart must match less sharply than this share of the best for the edition to be named
 ABSENT_SHARE = 0.3    # or this share, where the map cannot show the counterpart lacks the sound
 EVIDENT = 5.0         # sharpness the stretch that proves an edition must reach on its own
-PRESENT = 4.0         # a counterpart match below this could be chance (random places reach 4.2), so cannot be placed
+PRESENT = 5.0         # a counterpart match below this could be chance (random places reach 4.2) or placed loosely, so is not placed
+TRACE = 4.0           # clean sound below this at a place leaves no trace there beyond chance
 PART = 3.0            # seconds heard on each side of a jump, at least, to see whether the sound jumps there
 JUMP_USE = 0.04       # jumps smaller than this are left to chance; one film frame is 0.042
 JUMP_TOLERANCE = 0.03 # how far a measured jump may stray from what an edition predicts
@@ -46,7 +47,14 @@ class Edition:
     cells: np.ndarray  # per UNIQUE_CELL seconds: 1 shared, 0 unique to this edition, -1 unknown
     shift: np.ndarray  # per cell: seconds to add to reach the counterpart, where shared
     repeats: np.ndarray  # rows of (window start, edition, seconds to add) where this sound is heard too
-    jumps: np.ndarray    # rows of (start, end, shift before, shift after): where the counterpart's offset jumps
+    jumps: np.ndarray    # rows of (start, end, shift before, shift after, alone): where the counterpart's offset
+                         # jumps, and 1 where this side's verdict needs no check from the counterpart's
+
+
+def _jumps(data, i):
+    """Edition i's jumps, with alone 0 in references built before it was stored."""
+    jumps = data[f"jumps{i}"] if f"jumps{i}" in data else np.zeros((0, 5), np.float32)
+    return np.pad(jumps, ((0, 0), (0, 5 - jumps.shape[1])))
 
 
 class Reference:
@@ -55,7 +63,7 @@ class Reference:
         meta = json.loads(str(data["meta"]))
         self.editions = [Edition(m["film"], m["imdb"], m["label"], m["counterpart"], data[f"cells{i}"],
                                  data[f"shift{i}"], data[f"repeats{i}"],
-                                 data[f"jumps{i}"] if f"jumps{i}" in data else np.zeros((0, 4), np.float32))
+                                 _jumps(data, i))
                          for i, m in enumerate(meta)]
         self.matcher = audio.Matcher([(data[f"frames{i}"], data[f"bins{i}"]) for i in range(len(meta))])
 
@@ -115,18 +123,18 @@ class Reference:
         return []
 
 
-    def timing(self, samples: np.ndarray, edition: int, start: float) -> tuple[str, float, float] | None:
+    def timing(self, samples: np.ndarray, edition: int, start: float) -> tuple[str, float, bool] | None:
         """Whether the sound heard either side of a jump between the editions runs on
         without a break in this edition ("here") or jumps as the counterpart's does
         ("twin"), with the counterpart's shift where the recording starts. Every
         difference between the editions that changes the timing, even by one film
-        frame, shows here once a recording spans it. Also the smallest jump that
-        decided it. None when no jump is spanned, the sound is too faint or unclear,
-        or two jumps disagree."""
+        frame, shows here once a recording spans it. Also whether every jump that
+        decided it settles it from this side alone. None when no jump is spanned,
+        the sound is too faint or unclear, or two jumps disagree."""
         e, rate = self.editions[edition], audio.SAMPLE_RATE
         end = start + len(samples) / rate
-        verdicts = []  # (verdict, counterpart's shift where the recording starts, jump), first jump first
-        for before_end, after_start, shift_before, shift_after in e.jumps:
+        verdicts = []  # (verdict, counterpart's shift where the recording starts, alone), first jump first
+        for before_end, after_start, shift_before, shift_after, alone in e.jumps:
             jump = shift_after - shift_before
             if abs(jump) < JUMP_USE or before_end - start < PART or end - after_start < PART:
                 continue
@@ -147,18 +155,22 @@ class Reference:
                 continue
             _, other_sharpness = self.matcher.locate(after, edition, [unlike], reach=1)
             if after_sharpness - other_sharpness >= JUMP_MARGIN:
-                verdicts.append(("here" if unlike == jumped else "twin", float(shift_before), abs(float(jump))))
+                verdicts.append(("here" if unlike == jumped else "twin", float(shift_before),
+                                 abs(jump) >= BIG_JUMP or (bool(alone) and min(before_sharpness, after_sharpness) >= SURE)))
         if len({v for v, _, _ in verdicts}) != 1:
             return None
-        return verdicts[0][0], verdicts[0][1], min(j for _, _, j in verdicts)
+        return verdicts[0][0], verdicts[0][1], all(a for _, _, a in verdicts)
 
     def proven_by_timing(self, samples: np.ndarray, edition: int, start: float) -> tuple[str, float] | None:
         """The timing verdict for a recording placed at start in edition, checked from
         both editions' side: "here" with the counterpart's shift, or "twin". Sometimes
         only part of the sound moves by a frame at a jump, and a noisy recording then
-        reads as unbroken in both editions, so both sides must agree. A jump of
-        BIG_JUMP or more can only be seen from one side when the other edition adds
-        sound there, and it moves the sound by many frames, so one side settles it."""
+        reads as unbroken in both editions, so both sides must agree, unless every
+        deciding jump settles it alone: a jump of BIG_JUMP or more, which moves the
+        sound by many frames, or one where the clean sound of neither edition leaves
+        a trace where the other edition's verdict would find it (see _alone) and the
+        sound either side matches as sharply as a sure place. In noise, sound matched
+        less sharply can read partway between the two editions' predictions."""
         mine = self.timing(samples, edition, start)
         twin = self.editions[edition].counterpart
         there = self.counterpart_seconds(edition, start, len(samples) / audio.SAMPLE_RATE) if mine is None \
@@ -166,9 +178,9 @@ class Reference:
         theirs = self.timing(samples, twin, there) if there is not None else None
         if mine and theirs:
             return (mine[0], mine[1]) if mine[0] != theirs[0] else None
-        if mine and mine[2] >= BIG_JUMP:
+        if mine and mine[2]:
             return mine[0], mine[1]
-        if theirs and theirs[2] >= BIG_JUMP:
+        if theirs and theirs[2]:
             return ("here" if theirs[0] == "twin" else "twin"), there - start
         return None
 
@@ -408,10 +420,28 @@ def _offsets(sound, twin_sound, cells, shift):
     return np.array(rows).reshape(-1, 3)
 
 
+def _alone(matcher, own, other, edition, row):
+    """Whether a jump in this edition's timeline settles the edition from this side
+    alone: in the clean sound, the sound just after the jump leaves no trace above
+    chance (TRACE) at the place the wrong verdict would find it, neither in this
+    edition's sound (where the counterpart's verdict looks) nor in the counterpart's
+    sound played on unbroken from before the jump (where this edition's verdict looks).
+    Where only part of the sound moves at a jump, the part that stays leaves a trace."""
+    end, start, before, after = row
+    rate, jump = audio.SAMPLE_RATE, after - before
+    mine = own[int(start * rate):int((start + 2 * PART) * rate)]
+    theirs = other[int((start + before) * rate):int((start + before + 2 * PART) * rate)]
+    if len(mine) < 2 * PART * rate or len(theirs) < 2 * PART * rate or start + before < 0:
+        return False
+    _, own_trace = matcher.locate(mine, edition, [start - jump], reach=1)
+    _, their_trace = matcher.locate(theirs, edition, [start], reach=1)
+    return max(own_trace, their_trace) < TRACE
+
+
 def find_jumps(matcher: audio.Matcher, sound, twin_sound, edition: int, twin: int, cells, shift):
     """Every place the counterpart's offset jumps and then holds, as rows of (end of the
-    sound before, start of the sound after, shift before, shift after) for this edition
-    and for the counterpart. The offset is found to the sample by cross-correlation,
+    sound before, start of the sound after, shift before, shift after, alone) for this
+    edition and for the counterpart. The offset is found to the sample by cross-correlation,
     smoothed so that a jump must hold JUMP_STEADY seconds on each side, and each jump is
     kept only if the matcher sees it too in the clean sound."""
     from scipy.ndimage import median_filter
@@ -441,9 +471,10 @@ def find_jumps(matcher: audio.Matcher, sound, twin_sound, edition: int, twin: in
         at_b, _ = matcher.locate(b, twin, [start + before, start + after])
         if abs((at_b - start) - (at_a - end + PART) - (after - before)) > JUMP_AGREE:
             continue
-        here.append((end, start, before, after))
-        there.append((end + before, start + after, -before, -after))
-    return np.array(here, np.float32).reshape(-1, 4), np.array(sorted(there), np.float32).reshape(-1, 4)
+        mirror = (end + before, start + after, -before, -after)
+        here.append((end, start, before, after, _alone(matcher, sound, twin_sound, edition, (end, start, before, after))))
+        there.append(mirror + (_alone(matcher, twin_sound, sound, twin, mirror),))
+    return np.array(here, np.float32).reshape(-1, 5), np.array(sorted(there), np.float32).reshape(-1, 5)
 
 
 def build_reference(manifest_path: str, out_path: str, log=sys.stderr):
@@ -482,7 +513,7 @@ def build_reference(manifest_path: str, out_path: str, log=sys.stderr):
     for i, entry in enumerate(manifest):
         twin = entry["counterpart"]
         if twin < 0:
-            arrays[f"jumps{i}"] = np.zeros((0, 4), np.float32)
+            arrays[f"jumps{i}"] = np.zeros((0, 5), np.float32)
         elif i < twin:
             arrays[f"jumps{i}"], arrays[f"jumps{twin}"] = find_jumps(
                 matcher, sounds[i], sounds[twin], i, twin, arrays[f"cells{i}"], arrays[f"shift{i}"])

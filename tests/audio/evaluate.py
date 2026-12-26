@@ -45,8 +45,10 @@ def judge(reference, answer, edition, start):
             ok = abs(place["position"] - start) <= MAX_ERROR
         else:
             twin = truth.counterpart
+            # where the map cannot judge the sound, the timing jumps still give the shift on either side
+            jumps = truth.jumps[(truth.jumps[:, 0] >= start - 1) & (truth.jumps[:, 1] <= start + heard + 1)]
             ok = any(abs(place["position"] - start - shift) <= MAX_ERROR
-                     for shift in reference.shifts(edition, start, heard)) or \
+                     for shift in list(reference.shifts(edition, start, heard)) + list(jumps[:, 2]) + list(jumps[:, 3])) or \
                 any(abs(start - place["position"] - shift) <= MAX_ERROR
                     for shift in reference.shifts(twin, place["position"], heard))
         if not ok:
