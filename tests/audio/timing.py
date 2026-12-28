@@ -253,18 +253,18 @@ def _stats(values, censored=0):
     w = np.concatenate([v, np.full(censored, np.inf)])
     q = lambda p: float(np.percentile(w, p, method="inverted_cdf"))
     return {"n": len(w), "min": float(v.min()), "median": q(50), "mean": float(v.mean()),
-            "p90": q(90), "p95": q(95), "max": float(v.max()), "never": censored}
+            "p90": q(90), "p95": q(95), "p99": q(99), "max": float(v.max()), "never": censored}
 
 
 def _row(name, st, unit=1.0):
     f = lambda x: "never" if x == np.inf else (f"{x / unit:.0f}" if unit == 1 else f"{x / unit:.1f}")
     if "min" not in st:
-        return f"| {name} | {st['n']} | | | | | | | {st['never']} |"
+        return f"| {name} | {st['n']} | | | | | | | | {st['never']} |"
     return (f"| {name} | {st['n']} | {f(st['min'])} | {f(st['median'])} | {f(st['mean'])} | {f(st['p90'])} | "
-            f"{f(st['p95'])} | {f(st['max'])} | {st['never']} |")
+            f"{f(st['p95'])} | {f(st['p99'])} | {f(st['max'])} | {st['never']} |")
 
 
-HEAD = "| {} | starts | min | median | mean | p90 | p95 | max | never |\n|---|---|---|---|---|---|---|---|---|"
+HEAD = "| {} | starts | min | median | mean | p90 | p95 | p99 | max | never |\n|---|---|---|---|---|---|---|---|---|---|"
 
 
 def report(reference, first_paths, edition_paths):
@@ -321,7 +321,7 @@ def difference_report(reference, paths):
         sel = [r for r in rows if r["cond"] == cond]
         print(f"### {cond}\n\nwrong editions named: {sum(r['wrong'] is not None for r in sel)} of {len(sel)}\n")
         print(HEAD.format("Difference").replace("starts", "differences").replace("never |", "never | soonest |")
-              .replace("|---|---|---|---|---|---|---|---|---|", "|---|---|---|---|---|---|---|---|---|---|"))
+              .replace("|\n|", "|\n|---|", 1))
         for g in sorted({size(r) for r in sel}):
             group = [r for r in sel if size(r) == g and r["wrong"] is None]
             limits = [v for v in map(soonest, group) if v is not None]

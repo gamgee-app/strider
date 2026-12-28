@@ -92,44 +92,45 @@ No particular sound effect, such as a Wilhelm scream, was singled out. A short e
 
 960 starts, 20 per edition in each condition, spread evenly across each film:
 
-| Condition | min | median | mean | p90 | p95 | max | never |
-|---|---|---|---|---|---|---|---|
-| Clean, straight from the file | 2 s | 2 s | 2 s | 2 s | 2 s | 5 s | 0 of 120 |
-| TV in a room | 2 s | 3 s | 4 s | 7 s | 10 s | 40 s | 1 |
-| TV, talk 10 dB under | 2 s | 3 s | 4 s | 8 s | 10 s | 23 s | 0 |
-| TV, talk as loud as the film | 2 s | 4 s | 6 s | 12 s | 17 s | 33 s | 2 |
-| TV, party as loud as the film | 2 s | 6 s | 9 s | 28 s | 37 s | 37 s | 6 |
-| TV at a whisper | 2 s | 6 s | 8 s | 20 s | 28 s | 30 s | 3 |
-| Laptop speaker, HVAC hum | 2 s | 3 s | 4 s | 6 s | 10 s | 28 s | 1 |
-| Phone speaker, talk | 2 s | 3 s | 4 s | 8 s | 11 s | 34 s | 1 |
+| Condition | median | p90 | p95 | p99 | min | mean | slowest answered | never sure within 40 s |
+|---|---|---|---|---|---|---|---|---|
+| Clean, straight from the file | 2 s | 2 s | 2 s | 4 s | 2 s | 2 s | 5 s | 0 of 120 |
+| TV in a room | 3 s | 7 s | 10 s | 40 s | 2 s | 4 s | 40 s | 1 of 120 |
+| TV, talk 10 dB under | 3 s | 8 s | 10 s | 16 s | 2 s | 4 s | 23 s | 0 of 120 |
+| TV, talk as loud as the film | 4 s | 12 s | 17 s | >40 s | 2 s | 6 s | 33 s | 2 of 120 |
+| TV, party as loud as the film | 6 s | 28 s | 37 s | >40 s | 2 s | 9 s | 37 s | 6 of 120 |
+| TV at a whisper | 6 s | 20 s | 28 s | >40 s | 2 s | 8 s | 30 s | 3 of 120 |
+| Laptop speaker, HVAC hum | 3 s | 6 s | 10 s | 28 s | 2 s | 4 s | 28 s | 1 of 120 |
+| Phone speaker, talk | 3 s | 8 s | 11 s | 34 s | 2 s | 4 s | 34 s | 1 of 120 |
+| All conditions | 3 s | 12 s | 20 s | >40 s | 2 s | 5 s | 40 s | 14 of 960 |
 
-By edition, over all conditions, the six editions are alike: median 3 s, p90 10 to 13 s, p95 15 to 25 s, 1 to 3 of 160 starts never sure within 40 s.
+By edition, over all conditions, the six editions are alike: median 3 s, p90 10 to 13 s, p95 15 to 25 s, 1 to 3 of 160 starts never sure within 40 s, which puts p99 past 40 s for five of them (30 s for Two Towers extended).
 
 ### Edition: seconds after a difference plays
 
-`tests/audio/timing.py difference` takes every difference between the editions, 407 across the six: 232 added or removed scenes, 78 timing jumps under 2 s, and 97 stretches of sound only one edition has where the timing does not jump. For each, the simulated room plays up to 20 seconds of film before it (starting after the previous difference, so the listener has not heard that one), and the listener answers once a second, as `listen` does, until 60 seconds after. Time counts from the start of the stretch where the editions part, which the reference knows to within a few seconds. At a theatrical cut that stretch includes the re-edited sound around the cut, a median of 8 seconds, so a cut named "7 seconds after" is often named before the stretch ends. "Soonest" is when the timing check can first see a jump: 3 seconds after that stretch ends. "Never" is not named within 60 seconds.
+`tests/audio/timing.py difference` takes every difference between the editions, 407 across the six: 232 added or removed scenes, 78 timing jumps under 2 s, and 97 stretches of sound only one edition has where the timing does not jump. For each, the simulated room plays up to 20 seconds of film before it (starting after the previous difference, so the listener has not heard that one), and the listener answers once a second, as `listen` does, until 60 seconds after. Time counts from the start of the stretch where the editions part, which the reference knows to within a few seconds. At a theatrical cut that stretch includes the re-edited sound around the cut, a median of 8 seconds, so a cut named "7 seconds after" is often named before the stretch ends. "Soonest" is when the timing check can first see a jump: 3 seconds after that stretch ends. "Never" is not named within 60 seconds. Differences never named count as slower than every named one, neither dropped nor capped at 60 s, so a percentile that falls among them reads ">60 s"; film and place are counted the same way at 40 s. With 8 to 40 differences in a row, p95 and p99 are its slowest one or two.
 
 TV in a room, no edition named wrongly in 407:
 
-| Difference (seconds) | count | min | median | mean | p90 | p95 | max | never | soonest |
-|---|---|---|---|---|---|---|---|---|---|
-| added or removed scene (2 s or more) | 232 | 1 | 8 | 9 | 15 | 19 | 52 | 4 | |
-| jump 0.1 to 0.25 s | 8 | 2 | 6 | 11 | 32 | 32 | 32 | 0 | 6 |
-| jump 0.25 to 2 s | 30 | 2 | 7 | 8 | 14 | 15 | 16 | 0 | 7 |
-| jump under 0.1 s | 40 | 1 | 14 | 14 | never | never | 59 | 6 | 6 |
-| sound only one edition has | 97 | 1 | 3 | 5 | 11 | 19 | 52 | 0 | |
-| all | 407 | 1 | 7 | 8 | 18 | 24 | 59 | 10 | |
+| Difference | count | median | p90 | p95 | p99 | slowest named | never named within 60 s | soonest possible |
+|---|---|---|---|---|---|---|---|---|
+| Sound only one edition has | 97 | 3 s | 11 s | 19 s | 52 s | 52 s | 0 |  |
+| Added or removed scene (2 s or more) | 232 | 8 s | 15 s | 19 s | >60 s | 52 s | 4 |  |
+| Jump of 0.25 to 2 s | 30 | 7 s | 14 s | 15 s | 16 s | 16 s | 0 | 7 s |
+| Jump of 0.1 to 0.25 s | 8 | 6 s | 32 s | 32 s | 32 s | 32 s | 0 | 6 s |
+| One-frame jump (under 0.1 s) | 40 | 14 s | >60 s | >60 s | >60 s | 59 s | 6 | 6 s |
+| All differences | 407 | 7 s | 18 s | 24 s | >60 s | 59 s | 10 |  |
 
 TV with a party as loud as the film, no edition named wrongly in 407:
 
-| Difference (seconds) | count | min | median | mean | p90 | p95 | max | never | soonest |
-|---|---|---|---|---|---|---|---|---|---|
-| added or removed scene (2 s or more) | 232 | 2 | 9 | 11 | never | never | 47 | 24 | |
-| jump 0.1 to 0.25 s | 8 | 7 | 19 | 17 | never | never | 28 | 3 | 6 |
-| jump 0.25 to 2 s | 30 | 4 | 7 | 9 | 24 | never | 25 | 2 | 7 |
-| jump under 0.1 s | 40 | 1 | 16 | 15 | never | never | 59 | 12 | 6 |
-| sound only one edition has | 97 | 1 | 17 | 16 | never | never | 60 | 26 | |
-| all | 407 | 1 | 10 | 13 | never | never | 60 | 67 | |
+| Difference | count | median | p90 | p95 | p99 | slowest named | never named within 60 s | soonest possible |
+|---|---|---|---|---|---|---|---|---|
+| Sound only one edition has | 97 | 17 s | >60 s | >60 s | >60 s | 60 s | 26 |  |
+| Added or removed scene (2 s or more) | 232 | 9 s | >60 s | >60 s | >60 s | 47 s | 24 |  |
+| Jump of 0.25 to 2 s | 30 | 7 s | 24 s | >60 s | >60 s | 25 s | 2 | 7 s |
+| Jump of 0.1 to 0.25 s | 8 | 19 s | >60 s | >60 s | >60 s | 28 s | 3 | 6 s |
+| One-frame jump (under 0.1 s) | 40 | 16 s | >60 s | >60 s | >60 s | 59 s | 12 | 6 s |
+| All differences | 407 | 10 s | >60 s | >60 s | >60 s | 60 s | 67 |  |
 
 Sound only one edition has is the quickest in a TV room, because a few seconds of it are enough for the matcher; a party as loud as the film masks it most (median 17 seconds, 26 of 97 not within a minute), while cuts and larger jumps, which only need the sound either side to be placed, slow down least. Cuts and jumps of 0.1 s or more come within a second or two of the soonest the timing check allows. One-frame jumps lag: at many of them the other edition's sound only partly moves, or matches its own copy weakly. In Fellowship theatrical at 6:03, the extended copy of the same sound matches at a sharpness of 2, against 42 in the theatrical, so the two-sided check cannot agree, and the listener needs the one-sided rule above, a cleaner recording, or the next difference. Letting a side decide alone cut the median for jumps of 0.1 to 0.25 s from 13 to 6 seconds in the TV room and named one more one-frame jump within a minute.
 
