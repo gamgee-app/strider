@@ -89,7 +89,7 @@ def differences(e):
     sound only this edition has that no jump explains (jump 0)."""
     j = e.jumps[np.abs(e.jumps[:, 3] - e.jumps[:, 2]) >= listen.JUMP_USE]
     found = [(float(a), float(b), "cut" if abs(d - c) >= listen.BIG_JUMP else "small jump", abs(float(d - c)))
-             for a, b, c, d, _ in j]
+             for a, b, c, d, *_ in j]
     own = np.flatnonzero(e.cells == 0)
     for run in np.split(own, np.flatnonzero(np.diff(own) > 1) + 1) if len(own) else []:
         a, b = run[0] * listen.UNIQUE_CELL, (run[-1] + 1) * listen.UNIQUE_CELL
@@ -117,11 +117,12 @@ def difference_run(reference, pcms, talk, party, name, editions, out):
                        "named": None, "wrong": None}
                 # answers before the editions part cannot name the edition, and each answer stands alone
                 for t in range(int(np.ceil(lead)) + 1, int(lead + AFTER) + 1):
-                    begun = max(0, t - 20)
+                    begun = max(0, t - int(listen.HISTORY))  # the listener keeps HISTORY seconds; identify matches the latest 20
                     answer = listen.identify(reference, clip[begun * RATE:t * RATE])
                     if not answer["sure"]:
                         continue
-                    verdict = evaluate.judge(reference, answer, e, start + begun)
+                    # positions are where the latest HEARD_MAX seconds, which identify matched, begin
+                    verdict = evaluate.judge(reference, answer, e, start + t - answer["heard_seconds"])
                     after = round(t - lead, 2)  # seconds after the editions part
                     if verdict == "wrong":
                         row["wrong"] = after

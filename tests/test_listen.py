@@ -136,3 +136,29 @@ def test_sound_before_a_trim_names_no_edition(trimmed):
     reference, theatrical, _ = trimmed
     answer = listen.identify(reference, _heard(theatrical, 10.0, 16))
     assert answer["sure"] and answer["edition"] is None
+
+
+@pytest.fixture(scope="module")
+def trimmed_in_silence(tmp_path_factory):
+    """Editions of 80 s with 16 s of silence from 30 s, inside which the extended lacks
+    0.1 s: the sound either side of the trim lies further apart than one 20 s match."""
+    folder = tmp_path_factory.mktemp("silence")
+    theatrical = _music(80, 6)
+    theatrical[30 * RATE:46 * RATE] = 0
+    extended = np.concatenate([theatrical[:38 * RATE], theatrical[int(38.1 * RATE):]])
+    _write(folder / "theatrical.wav", theatrical)
+    _write(folder / "extended.wav", extended)
+    manifest = folder / "manifest.json"
+    manifest.write_text(json.dumps([
+        {"film": "Test", "imdb": "tt0", "label": "theatrical", "path": str(folder / "theatrical.wav")},
+        {"film": "Test", "imdb": "tt0", "label": "extended", "path": str(folder / "extended.wav")}]))
+    listen.build_reference(str(manifest), str(folder / "reference.npz"))
+    return listen.Reference(str(folder / "reference.npz")), theatrical, extended
+
+
+@pytest.mark.parametrize("label", ["theatrical", "extended"])
+def test_a_trim_whose_sides_lie_more_than_one_match_apart_is_named_from_what_was_heard_before(trimmed_in_silence, label):
+    reference, theatrical, extended = trimmed_in_silence
+    samples = theatrical if label == "theatrical" else extended
+    answer = listen.identify(reference, _heard(samples, 24.0, 28))  # 6 s of sound, 16 s of silence, 6 s of sound
+    assert answer["sure"] and answer["edition"] == label
