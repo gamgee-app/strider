@@ -18,7 +18,7 @@ from progress.bar import Bar
 
 from movie_edition_comparer.algorithms import hash_md5
 from movie_edition_comparer.db import landmarks_near
-from movie_edition_comparer.hash_video import MAX_SEEK_ERROR, seek_error
+from movie_edition_comparer.hash_video import MAX_SEEK_ERROR, seek_error, seek_to
 
 
 @dataclass(frozen=True)
@@ -129,42 +129,71 @@ def clip_filename(start: int, count: int) -> str:
     return f"clip_{start:012d}_{start + count:012d}.mp4"
 
 
-def clip_command(video: str, start: int, count: int, output: str, fps: float) -> list[str]:
-    """The ffmpeg invocation for a clip of exactly these frames, at 720p.
+def clip_command(video: str, width: int, height: int, sound_from: float, count: int,
+                 output: str, fps: float) -> list[str]:
+    """The ffmpeg invocation that makes a 720p clip of the pictures piped to it.
 
-    Seeks to some seconds before the first frame so the decoder has a
-    keyframe to start from, then trims to the frames wanted counting from
-    the first frame delivered, and takes the same stretch of sound.
-
-    Seeking is exact in time, not in frames: ffmpeg decodes from the
-    keyframe before the time asked for and gives out the first frame at or
-    after it. So the seek goes half a frame before a whole frame, and that
-    frame is the first delivered whatever the container rounded its time
-    to, and the trim counts from it.
+    The pictures come in raw, as OpenCV decodes them, and are the clip's
+    frames as they are. The sound is the film's own, from sound_from, the
+    time the film gives its first picture, for as long as the pictures last.
+    Timestamps are kept as the film has them (-copyts), so the sound is cut
+    at that time whichever packet ffmpeg's seek lands on.
     """
-    seek_frame = max(0, start - round(10 * fps))
-    seek_time = max(0.0, (seek_frame - 0.5) / fps)
-    first, last = start - seek_frame, start - seek_frame + count
-    sound_from = start / fps - seek_time
     return [
-        "ffmpeg", "-y",
-        "-ss", f"{seek_time:.6f}",
-        "-i", video,
-        "-vf", f"trim=start_frame={first}:end_frame={last},setpts=PTS-STARTPTS,scale=1280:-2",
+        "ffmpeg", "-y", "-loglevel", "error",
+        "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{width}x{height}", "-r", f"{fps}", "-i", "pipe:",
+        "-ss", f"{max(0.0, sound_from - 10):.6f}", "-i", video,
+        "-copyts", "-map", "0:v", "-map", "1:a:0?",
+        "-vf", "scale=1280:-2",
         "-af", f"atrim=start={sound_from:.6f}:duration={count / fps:.6f},asetpts=PTS-STARTPTS",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k",
         "-movflags", "+faststart",
         output,
     ]
 
 
-def extract_clip(video: str, start: int, count: int, output_dir: str, fps: float) -> str:
-    """A clip of exactly the count frames from start, re-encoded at 720p."""
+def _video_start(video: str) -> float:
+    """When the film's video starts, in seconds: OpenCV gives times from it."""
+    stream = ffmpeg.probe(video, select_streams="v:0")["streams"][0]
+    return float(stream.get("start_time", 0))
+
+
+def extract_clip(video: str, start: int, count: int, output_dir: str, fps: float,
+                 db_path: str, edition: str) -> str:
+    """A clip of exactly the count frames from start, re-encoded at 720p.
+
+    The frames are read here, the first placed by the frames about it as
+    hashing places where it picks up, and handed to ffmpeg one by one. A
+    frame's number turned into a time lands early on films whose frames are
+    not evenly timed from zero, so ffmpeg is not trusted to find them.
+    """
     os.makedirs(output_dir, exist_ok=True)
     output = os.path.join(output_dir, clip_filename(start, count))
-    if count > 0 and not os.path.isfile(output):
-        subprocess.run(clip_command(video, start, count, output, fps), check=True, capture_output=True)
+    if count <= 0 or os.path.isfile(output):
+        return output
+
+    os.environ.setdefault("OPENCV_LOG_LEVEL", "SILENT")
+    cap = cv2.VideoCapture(video)
+    try:
+        seek_to(cap, start, db_path, edition)
+        ret, picture = cap.read()
+        if not ret:
+            return output
+        sound_from = _video_start(video) + cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+        height, width = picture.shape[:2]
+        command = clip_command(video, width, height, sound_from, count, output, fps)
+        encoder = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        for _ in range(count):
+            encoder.stdin.write(picture.tobytes())
+            ret, picture = cap.read()
+            if not ret:
+                break
+        _, errors = encoder.communicate()
+        if encoder.returncode:
+            raise subprocess.CalledProcessError(encoder.returncode, command, stderr=errors)
+    finally:
+        cap.release()
     return output
 
 
@@ -212,5 +241,5 @@ def cut_differences(pairs, a: Source, b: Source, db_path: str, output_dir: str,
             with Bar(f"Clips of {source.label}", max=len(stretches)) as bar:
                 for stretch in stretches:
                     extract_clip(source.video, stretch.start, stretch.count,
-                                 os.path.join(output_dir, source.label), fps)
+                                 os.path.join(output_dir, source.label), fps, db_path, source.edition)
                     bar.next()

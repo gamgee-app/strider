@@ -2,7 +2,7 @@
 
 import numpy as np
 
-CAP_PROP_POS_FRAMES, CAP_PROP_FRAME_COUNT = 1, 7
+CAP_PROP_POS_MSEC, CAP_PROP_POS_FRAMES, CAP_PROP_FRAME_COUNT = 0, 1, 7
 
 
 def frame(value: int) -> np.ndarray:
@@ -26,6 +26,8 @@ class Capture:
         self.reads = 0
 
     def get(self, prop):
+        if prop == CAP_PROP_POS_MSEC:
+            return (self.position - 1) * 1000 / 24   # the frame last read, at 24 fps
         assert prop == CAP_PROP_FRAME_COUNT
         return len(self.values)
 
