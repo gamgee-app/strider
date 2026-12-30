@@ -1284,6 +1284,9 @@ class Row:
     b: Frames
     bits: tuple[tuple[int, int], ...] = ()
     regrade: float | None = None
+    # Which the difference was found by, "picture", "sound" or both, when the
+    # sound was compared too.
+    seen_by: str | None = None
 
     @classmethod
     def of(cls, item: Difference | Move, same_picture_within: int | None = None) -> list["Row"]:
@@ -1330,13 +1333,14 @@ class Row:
                 self.span(self.b), clock(self.b.start),
                 length(self.a.count), length(self.b.count),
                 "—" if self.bits_apart is None else self.bits_apart,
-                "—" if self.regrade is None else f"{self.regrade:.1f}")
+                "—" if self.regrade is None else f"{self.regrade:.1f}") + ((self.seen_by,) if self.seen_by else ())
 
     def record(self) -> dict:
         side = lambda frames: {"start": frames.start, "count": frames.count, "time": clock(frames.start)}
-        return {"type": self.kind, "a": side(self.a), "b": side(self.b),
-                "bits_apart": self.bits_apart, "bits": [list(stretch) for stretch in self.bits],
-                "grey_apart": None if self.regrade is None else round(self.regrade, 1)}
+        record = {"type": self.kind, "a": side(self.a), "b": side(self.b),
+                  "bits_apart": self.bits_apart, "bits": [list(stretch) for stretch in self.bits],
+                  "grey_apart": None if self.regrade is None else round(self.regrade, 1)}
+        return record | ({"seen_by": self.seen_by} if self.seen_by else {})
 
 
 HEADERS = ["Type", "A frames", "A at", "B frames", "B at", "A length", "B length", "Bits apart", "Grey apart"]
@@ -1373,7 +1377,7 @@ def _folded(rows: list[Row]) -> list[Row]:
 
 
 def configure_parser(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--db", required=True,
+    parser.add_argument("--db", default=None,
                         help="Path to the film's database, e.g. data/two_towers.db")
     parser.add_argument("--edition-a", required=True,
                         help="Name of the first edition, as it was hashed")
@@ -1413,6 +1417,17 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
                              "a regrade by another master leaves largely alone (default: structure with "
                              "--with-averages, grey with --by-averages, which cannot yet search structure "
                              "across a whole film)")
+    parser.add_argument("--detect", choices=["video", "audio", "both"], default="video",
+                        help="Find differences by the picture, by the sound, or by both: every place either "
+                             "finds, each row saying which found it, and the picture's frames where both do "
+                             "(default: %(default)s). The sound needs --audio-reference and --audio-film")
+    parser.add_argument("--audio-reference", default=None, metavar="PATH",
+                        help="The reference strider audio-reference built, which maps where the editions' sound differs")
+    parser.add_argument("--audio-film", default=None, metavar="FILM",
+                        help="The film's name in the audio reference, e.g. 'The Two Towers'")
+    parser.add_argument("--audio-editions", default=None, metavar="A,B",
+                        help="The two editions' labels in the audio reference "
+                             "(default: --edition-a and --edition-b)")
     parser.add_argument("--no-trim", action="store_true",
                         help="Do not copy out the stretches of video, even when both videos are given")
     parser.add_argument("--no-frames", action="store_true",
@@ -1428,21 +1443,44 @@ def run(args: argparse.Namespace) -> None:
     global perceptual_match_threshold
     perceptual_match_threshold = args.link_within
 
+    if args.detect != "audio" and not args.db:
+        raise SystemExit("the picture needs --db, the film's database")
+    heard = None
+    if args.detect != "video":
+        if not (args.audio_reference and args.audio_film):
+            raise SystemExit(f"--detect {args.detect} needs --audio-reference and --audio-film")
+        from movie_edition_comparer import compare_sound
+        a_label, b_label = (args.audio_editions.split(",") if args.audio_editions
+                            else (args.edition_a, args.edition_b))
+        heard = compare_sound.sound_differences(args.audio_reference, args.audio_film, a_label, b_label,
+                                                least=0.5 / fps)
+
     print()
-    if args.by_averages:
-        from movie_edition_comparer import compare_averages
-        reported = compare_averages.compare_editions(args.db, args.edition_a, args.edition_b, args.looks or "grey")
+    if args.detect == "audio":
+        rows = sorted(compare_sound.rows_of(heard, fps), key=lambda row: row.size)
     else:
-        reported = compare_editions(args.db, args.edition_a, args.edition_b, args.picture_hash,
-                                    with_averages=args.with_averages, looks=args.looks or "structure")
-    rows = report(reported, args.same_picture_within)
+        if args.by_averages:
+            from movie_edition_comparer import compare_averages
+            reported = compare_averages.compare_editions(args.db, args.edition_a, args.edition_b,
+                                                         args.looks or "grey")
+        else:
+            reported = compare_editions(args.db, args.edition_a, args.edition_b, args.picture_hash,
+                                        with_averages=args.with_averages, looks=args.looks or "structure")
+        rows = report(reported, args.same_picture_within)
+        if heard is not None:
+            rows = sorted(compare_sound.combined(rows, heard, fps), key=lambda row: row.size)
 
     kinds = Counter(row.kind for row in rows)
     print(f"Count ({len(rows)}): " + ", ".join(
         f"{kinds[kind]} {kind}"
-        for kind in ("added", "removed", "replaced", "reencoded", "regraded", "retimed", "moved") if kinds[kind]))
+        for kind in ("added", "removed", "replaced", "remixed", "reencoded", "regraded", "retimed", "moved")
+        if kinds[kind]))
+    if heard is not None:
+        seen = Counter(row.seen_by for row in rows if row.kind not in ("reencoded", "regraded"))
+        print("Found by " + ", ".join(f"{name}: {seen[name]}" for name in ("picture", "sound", "both") if seen[name]))
     print()
-    print(tabulate([row.cells() for row in rows], headers=HEADERS, tablefmt="github",
+    print(tabulate([row.cells() for row in rows], headers=HEADERS + (["Seen by"] if heard is not None else []),
+                   tablefmt="github",
                    colalign=("left", "right", "right", "right", "right", "right", "right", "right")))
 
     if args.json:
