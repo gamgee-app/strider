@@ -24,6 +24,7 @@ RATE = audio.SAMPLE_RATE
 
 CONDITIONS = {
     # name: (speaker, room, noise, snr_db, level_dbfs, codec)
+    "file": None,  # the film's own sound, untouched
     "clean": (None, False, None, 0, -20, False),
     "tv_room": ("tv", True, None, 0, -25, False),
     "tv_room_talk10": ("tv", True, "talk", 10, -25, False),
@@ -96,6 +97,8 @@ def opus(x, kbps=16):
 
 
 def degrade(x, condition, rng, room_bank, noises):
+    if condition is None:
+        return np.asarray(x, np.float32)
     kind, room, noise, snr, level, codec = condition
     x = x.astype(np.float64)
     x = speaker(x / (rms(x) + 1e-9) * 0.1, kind)
