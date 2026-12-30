@@ -128,3 +128,20 @@ def test_a_long_still_shot_unlinked_runs_on_at_the_offset_of_the_footage_around_
             alignment.link(i, i + 5)
     check_by_averages(alignment, a, b)
     assert alignment.pairs() == [(i, i + 5) for i in range(len(looks))]
+
+
+def test_footage_used_twice_in_one_edition_is_linked_once_to_the_one_copy_in_the_other():
+    rng = np.random.default_rng(2)
+    pictures = {name: rng.uniform(30, 220, (n, 256)) for name, n in (("p", 20), ("x", 12), ("q", 20), ("r", 20))}
+    a = np.concatenate([pictures[k] for k in "pxqxr"]).astype(np.float32)
+    b = np.concatenate([pictures[k] for k in "pqrx"]).astype(np.float32)
+    a_runs = [Run(i, 1, f"a{i}", "0" * 64) for i in range(len(a))]
+    b_runs = [Run(j, 1, f"b{j}", "0" * 64) for j in range(len(b))]
+    alignment = Alignment(a_runs, b_runs)
+    for i, j in [*zip(range(0, 20), range(0, 20)), *zip(range(32, 52), range(20, 40)),
+                 *zip(range(64, 84), range(40, 60))]:
+        alignment.link(i, j)
+    check_by_averages(alignment, a, b)
+    linked_b = [j for _, j in alignment.pairs()]
+    assert len(linked_b) == len(set(linked_b))
+    assert {j for j in linked_b if j >= 60} == set(range(60, 72))

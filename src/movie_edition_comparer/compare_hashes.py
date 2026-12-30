@@ -837,7 +837,9 @@ MOVE_LEAST = 12
 def _link_moved(alignment, far, same: float) -> None:
     """Link footage left unpaired on both sides that is the same footage in
     another place: runs whose nearest unpaired picture on the other side
-    runs on with them, run after run, for at least MOVE_LEAST frames."""
+    runs on with them, run after run, for at least MOVE_LEAST frames. Where
+    footage is used twice on one side, both copies find the one copy on the
+    other; the first takes it, and the second stays unpaired."""
     a_runs = alignment.a_runs
     a_free = np.array([i for i in alignment.a_free() if not far.a_flat[i]], dtype=int)
     b_free = np.array([j for j in alignment.b_free() if not far.b_flat[j]], dtype=int)
@@ -847,7 +849,8 @@ def _link_moved(alignment, far, same: float) -> None:
     partner = dict(zip(a_free[i].tolist(), b_free[j].tolist()))
     chain: list[tuple[int, int]] = []
     def keep():
-        if sum(a_runs[a].count for a, _ in chain) >= MOVE_LEAST:
+        if (sum(a_runs[a].count for a, _ in chain) >= MOVE_LEAST
+                and not any(b in alignment.b_to_a for _, b in chain)):
             for a, b in chain:
                 alignment.link(a, b)
     for a in sorted(partner):
