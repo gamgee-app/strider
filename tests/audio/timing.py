@@ -13,11 +13,11 @@
             cannot name the edition and are skipped (--check samples them to show it).
   difference  For every difference between the editions (each timing jump of JUMP_USE
             or more, which includes every splice and added scene, and sound only one
-            edition has where the timing does not jump), start listening up to LEAD
-            seconds before it, after the previous difference, and answer once a second
-            as `listen` does (from the moment the editions part, as no earlier answer
-            can name the edition) until AFTER seconds past it: the seconds from that
-            moment until the edition is named.
+            edition has where the timing does not jump), find the first sound of it
+            that the editions do not share (see begins), start listening up to LEAD
+            seconds before that, after the previous difference, and answer once a
+            second as `listen` does until AFTER seconds past it: the seconds from that
+            first sound until the edition is named.
   report    Tables of the listening times: to the film and place from the start,
             and to the edition from the first difference between the editions
             that plays (sound only this edition has, a splice, or a timing jump),
@@ -98,25 +98,81 @@ def differences(e):
     return sorted(found)
 
 
+MISMATCH = 0.3  # share of peaks that match by chance where two editions' sounds differ
+
+
+def _matched(sound, twin_sound, start, end, shift):
+    """Each clean peak of sound in [start, end) as (frame, 1 if the counterpart's sound
+    shift seconds later has a peak within a frame and a bin of it), and the frame count."""
+    def peaks(s, a):
+        x = s[max(int(a * RATE), 0):max(int((a + end - start) * RATE), 0)].astype(np.float32) / 32768
+        level = audio.spectrogram(x)
+        frames, bins, _ = audio.peaks(level)
+        return frames, bins, level.shape[0]
+    frames, bins, length = peaks(sound, start)
+    twin_frames, twin_bins, twin_length = peaks(twin_sound, start + shift)
+    near = audio.bitmap(twin_frames, twin_bins, max(length, twin_length), 1, 1)
+    hit = (near[bins >> 6, frames] >> (bins & 63).astype(np.uint64)) & np.uint64(1)
+    return frames, hit.astype(float), length
+
+
+def difference_start(sound, twin_sound, earliest, latest, shift_before, shift_after=None):
+    """Where the first sound the counterpart does not share at shift_before plays, between
+    earliest and latest, in clean sound: the moment that best splits peaks the counterpart
+    has at shift_before from peaks it lacks there, or has at shift_after instead."""
+    a = earliest - 4
+    frames, before, length = _matched(sound, twin_sound, a, latest + 4, shift_before)
+    count = np.bincount(frames, minlength=length)
+    lacks = MISMATCH * count
+    if shift_after is not None:
+        _, after, _ = _matched(sound, twin_sound, a, latest + 4, shift_after)
+        lacks = np.maximum(np.bincount(frames, after, minlength=length), lacks)
+    gain = np.cumsum(np.bincount(frames, before, minlength=length) - lacks)
+    t = a + np.arange(length) * audio.FRAME_SECONDS
+    inside = np.flatnonzero((t >= earliest) & (t <= latest))
+    # the last best moment: across silence, where gain holds, the difference starts with the next sound
+    return float(t[inside[len(inside) - 1 - np.argmax(gain[inside][::-1])]])
+
+
+def begins(truth, sound, twin_sound, parts, meets, kind):
+    """Where a difference starts to be heard: for a timing jump, the first sound the
+    counterpart lacks at the shift before it, between where the shift last held and
+    where it holds again; for sound only this edition has, within the cells either side
+    of the map's edge when the cell before it is shared, which gives the counterpart's
+    shift. Otherwise the cell before is too quiet for the map to judge, its sound may be
+    shared at a shift the map has lost, and the map's edge is kept."""
+    if kind == "own sound":
+        c = int(parts // listen.UNIQUE_CELL) - 1
+        if c < 0 or truth.cells[c] != 1:
+            return parts
+        return difference_start(sound, twin_sound, parts - listen.UNIQUE_CELL, parts + listen.UNIQUE_CELL,
+                                float(truth.shift[c]))
+    row = truth.jumps[np.abs(truth.jumps[:, 0] - parts) < 0.01][0]
+    return difference_start(sound, twin_sound, float(row[0]), float(row[1]), float(row[2]), float(row[3]))
+
+
 def difference_run(reference, pcms, talk, party, name, editions, out):
     room_bank, noises = simulate.rooms(40, seed=3), _noises(talk, party)
     with open(out, "w") as f:
         for e in (int(x) for x in editions.split(",")):
             sound, truth = np.memmap(pcms.split(",")[e], np.int16, "r"), reference.editions[e]
+            twin_sound = np.memmap(pcms.split(",")[truth.counterpart], np.int16, "r")
             previous_end = 0.0
             for parts, meets, kind, jump in differences(truth):
-                lead = min(LEAD, parts - previous_end)
+                heard_from = begins(truth, sound, twin_sound, parts, meets, kind)
+                lead = min(LEAD, heard_from - previous_end)
                 previous_end = max(previous_end, meets)
-                start = parts - lead
-                if lead < 1 or (parts + AFTER) * RATE > len(sound):
+                start = heard_from - lead
+                if lead < 1 or (heard_from + AFTER) * RATE > len(sound):
                     continue
                 rng = np.random.default_rng(zlib.crc32(f"{name}{e}{parts:.2f}".encode()))
-                clip = simulate.degrade(sound[int(start * RATE):int((parts + AFTER) * RATE)].astype(np.float32) / 32768,
+                clip = simulate.degrade(sound[int(start * RATE):int((heard_from + AFTER) * RATE)].astype(np.float32) / 32768,
                                         simulate.CONDITIONS[name], rng, room_bank, noises)
-                row = {"cond": name, "edition": e, "parts": parts, "kind": kind, "jump": jump, "lead": lead,
-                       "named": None, "wrong": None}
-                # answers before the editions part cannot name the edition, and each answer stands alone
-                for t in range(int(np.ceil(lead)) + 1, int(lead + AFTER) + 1):
+                row = {"cond": name, "edition": e, "parts": parts, "begins": heard_from, "kind": kind, "jump": jump,
+                       "lead": lead, "named": None, "wrong": None}
+                # answers before the difference cannot name the edition; a few are asked anyway, and
+                # one that names it shows the difference was placed late. Each answer stands alone.
+                for t in range(max(int(np.ceil(lead)) - 4, 2), int(lead + AFTER) + 1):
                     begun = max(0, t - int(listen.HISTORY))  # the listener keeps HISTORY seconds; identify matches the latest 20
                     answer = listen.identify(reference, clip[begun * RATE:t * RATE])
                     if not answer["sure"]:
@@ -302,19 +358,19 @@ def report(reference, first_paths, edition_paths):
 
 
 def difference_report(reference, paths):
-    """Seconds from each difference until the edition is named, by room, kind and size,
-    and for jumps under 2 s the soonest the timing check can see them: PART seconds
-    after the stretch where the editions part ends."""
+    """Seconds from the first sound of each difference that the editions do not share
+    until the edition is named, by room, kind and size, and for jumps under 2 s the
+    soonest the timing check can see them: PART seconds after the timing holds again."""
     rows = [json.loads(line) for path in paths for line in open(path)]
     print("\n## Edition: seconds after each difference until it is named\n")
-    print(f"never = not named within {AFTER} s; soonest = median seconds until PART s past the stretch where "
-          "the editions part, for jumps under 2 s\n")
+    print(f"never = not named within {AFTER} s; soonest = median seconds until PART s past where the timing "
+          "holds again, for jumps under 2 s\n")
 
     def soonest(r):
         j = reference.editions[r["edition"]].jumps
         row = j[np.abs(j[:, 0] - r["parts"]) < 0.01]
         # an added scene names the edition by its own sound, long before the scene ends
-        return float(row[0, 1] - row[0, 0] + listen.PART) if len(row) and 0 < r["jump"] < 2 else None
+        return float(row[0, 1] + listen.PART - r["begins"]) if len(row) and 0 < r["jump"] < 2 else None
     size = lambda r: ("sound only one edition has" if r["kind"] == "own sound" else
                       "jump under 0.1 s" if r["jump"] < 0.1 else "jump 0.1 to 0.25 s" if r["jump"] < listen.BIG_JUMP else
                       "jump 0.25 to 2 s" if r["jump"] < 2 else "added or removed scene (2 s or more)")
