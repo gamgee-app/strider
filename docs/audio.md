@@ -1,8 +1,8 @@
 # Which edition is playing, by ear
 
-`strider listen` hears the film through a microphone and says which film is playing, where, and which edition, as soon as the sound proves it. From a random point in any film, film and position come after a median of 3 seconds of listening in a TV room (90% within 7 seconds), and 6 seconds over a party as loud as the film.
+`strider listen` hears the film through a microphone and says which film is playing, where, and which edition, as soon as the sound proves it. From a random point in any film, film and position come after 2 seconds of the film's own sound, the first moment it answers, in 297 of 300 starts; a median of 3 seconds of listening in a TV room (90% within 7 seconds), and 6 seconds over a party as loud as the film.
 
-The edition can only be told where the editions differ, since most of each film sounds the same in both, so its speed is measured from the first sound of each difference that the two editions do not share. In a TV room, sound only one edition has names it a median of 3 seconds after that sound starts, an added or removed scene 6 seconds after, and a timing jump of a quarter second or more 5 seconds after, the soonest the timing check can see it. A jump of a single film frame (42 ms) takes a median of 7 seconds, and 6 of 40 were not named within a minute. Over a party as loud as the film, the edition comes a median of 7 seconds after a difference, and 52 of the 407 differences pass without naming it within a minute. Once it knows where it is, the listener checks every jump between the editions it hears: whether the sound either side runs on unbroken or shifts as the other edition's would.
+The edition can only be told where the editions differ, since most of each film sounds the same in both, so its speed is measured from the first sound of each difference that the two editions do not share. On the film's own sound, untouched, sound only one edition has names it a median of 2 seconds after that sound starts, an added or removed scene 5 seconds after, and a timing jump of a quarter second or more 5 seconds after, the soonest the timing check can see it; across all 407 differences the median is 4 seconds and p95 12 seconds, and 3 one-frame jumps (42 ms) were not named within a minute. Played into a TV room, the median is 5 seconds and 8 differences pass without naming it within a minute; over a party as loud as the film, the median is 7 seconds and 52 pass. Once it knows where it is, the listener checks every jump between the editions it hears: whether the sound either side runs on unbroken or shifts as the other edition's would.
 
 It never guesses. When the sound is too faint, too noisy, or could come from more than one place, it says it is not sure yet and keeps listening. In shared scenes it gives the position in both editions until the editions part. Across every simulated recording below, 12,336 answers in all, 8,023 were sure and none was wrong.
 
@@ -90,10 +90,11 @@ No particular sound effect, such as a Wilhelm scream, was singled out. A short e
 
 ### Film and place: a few seconds
 
-960 starts, 20 per edition in each condition, spread evenly across each film:
+960 starts, 20 per edition in each condition, spread evenly across each film, and 300 more (50 per edition) on the film's own sound, untouched by any room, speaker, noise or level change. The first answer comes after 2 seconds of sound, so 2 s is the fastest possible:
 
 | Condition | median | p90 | p95 | p99 | min | mean | slowest answered | never sure within 40 s |
 |---|---|---|---|---|---|---|---|---|
+| The film's own sound, untouched (300 starts) | 2 s | 2 s | 2 s | 2 s | 2 s | 2.1 s | 21 s | 0 of 300 |
 | Clean, straight from the file | 2 s | 2 s | 2 s | 4 s | 2 s | 2 s | 5 s | 0 of 120 |
 | TV in a room | 3 s | 7 s | 10 s | 40 s | 2 s | 4 s | 40 s | 1 of 120 |
 | TV, talk 10 dB under | 3 s | 8 s | 10 s | 16 s | 2 s | 4 s | 23 s | 0 of 120 |
@@ -109,6 +110,19 @@ By edition, over all conditions, the six editions are alike: median 3 s, p90 10 
 ### Edition: seconds after a difference plays
 
 `tests/audio/timing.py difference` takes every difference between the editions, 407 across the six: 232 added or removed scenes, 78 timing jumps under 2 s, and 97 stretches of sound only one edition has where the timing does not jump. Time counts from the first sound of the difference that the two editions do not share, found in the clean sound of both editions: for a timing jump, the moment that best splits the sound peaks the other edition has at the offset before the jump from those it lacks or has at the offset after; for sound only one edition has, the edge of the 2-second map, refined to within a cell where the cell before is shared. Its median is 1.2 seconds after where the editions' timing stops lining up, and up to 18 seconds after, at cuts with a lead-in of re-edited but shared sound. For each difference, the simulated room plays up to 20 seconds of film before that sound (starting after the previous difference, so the listener has not heard that one), and the listener answers once a second, as `listen` does, until 60 seconds after. In 27 TV-room cases and 7 party cases the listener named the edition at or before that sound, from sound just before it that the other edition mixes differently; those count as 0 seconds. "Soonest" is when the timing check can first see a jump: 3 seconds after the timing holds again. "Never" is not named within 60 seconds. Differences never named count as slower than every named one, neither dropped nor capped at 60 s, so a percentile that falls among them reads ">60 s"; film and place are counted the same way at 40 s. With 8 to 40 differences in a row, p95 and p99 are its slowest one or two.
+
+The film's own sound, untouched, no edition named wrongly in 407:
+
+| Difference | count | median | p90 | p95 | p99 | slowest named | never named within 60 s | soonest possible |
+|---|---|---|---|---|---|---|---|---|
+| Sound only one edition has | 97 | 2 s | 3 s | 4 s | 5 s | 5 s | 0 |  |
+| Added or removed scene (2 s or more) | 232 | 5 s | 9 s | 12 s | 19 s | 26 s | 0 |  |
+| Jump of 0.25 to 2 s | 30 | 5 s | 7 s | 8 s | 8 s | 8 s | 0 | 5 s |
+| Jump of 0.1 to 0.25 s | 8 | 0 s | 12 s | 12 s | 12 s | 12 s | 0 | 6 s |
+| One-frame jump (under 0.1 s) | 40 | 6 s | 53 s | >60 s | >60 s | 53 s | 3 | 5 s |
+| All differences | 407 | 4 s | 8 s | 12 s | 53 s | 53 s | 3 |  |
+
+On the untouched sound, 67 of the 407 were named at or before the first differing sound the reference finds, from sound just before it that the other edition mixes differently; 4 of the 8 jumps of 0.1 to 0.25 s are among them. The three one-frame jumps never named are in the opening of The Two Towers, at theatrical 4:55 and 8:00 and extended 6:53.
 
 TV in a room, no edition named wrongly in 407:
 
