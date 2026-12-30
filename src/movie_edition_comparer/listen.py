@@ -36,6 +36,7 @@ SPLICE = 0.1          # seconds two shared cells must sit apart in the counterpa
 TOLERANCE = 4.0       # seconds shared runs may overlap in the counterpart and still be in order
 HEARD_MAX = 20.0      # seconds of the latest sound a listener matches
 HISTORY = 60.0        # seconds of the latest sound kept to check timing jumps, which can be wider than HEARD_MAX
+RECENT = (4.0, 6.0, 10.0)  # seconds of the latest sound also placed alone, shortest first, when the edition is open
 
 
 @dataclass
@@ -199,7 +200,31 @@ class Reference:
 def identify(reference: Reference, samples: np.ndarray) -> dict:
     """Place a recording. The answer says what is certain and nothing more. Only the
     latest HEARD_MAX seconds are matched; all of it is used to check timing jumps,
-    whose either side can lie further apart than that."""
+    whose either side can lie further apart than that. When that places the film but
+    not the edition, the latest RECENT seconds are also placed on their own: just after
+    an edition's own sound starts, most of a long recording is still sound both editions
+    share, and the other edition goes on matching it strongly. A recent stretch that
+    names the edition at the same place settles it."""
+    answer = _identify(reference, samples)
+    if not answer["sure"] or answer["edition"] is not None:
+        return answer
+    heard = answer["heard_seconds"]
+    for seconds in RECENT:
+        if seconds >= heard:
+            break
+        recent = _identify(reference, samples[-int(seconds * audio.SAMPLE_RATE):])
+        if not recent["sure"] or recent["edition"] is None or recent["film"] != answer["film"]:
+            continue
+        # positions are where each matched stretch begins
+        same = [p for p in answer["places"] if p["edition"] == recent["edition"] and any(
+            abs(p["position"] + heard - seconds - q["position"]) <= 0.25 for q in recent["places"])]
+        if same:
+            answer.update(edition=recent["edition"], places=same)
+            return answer
+    return answer
+
+
+def _identify(reference: Reference, samples: np.ndarray) -> dict:
     history = samples
     samples = samples[-int(HEARD_MAX * audio.SAMPLE_RATE):]
     earlier = (len(history) - len(samples)) / audio.SAMPLE_RATE
