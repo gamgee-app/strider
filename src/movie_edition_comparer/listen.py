@@ -32,6 +32,7 @@ JUMP_USE = 0.04       # jumps smaller than this are left to chance; one film fra
 JUMP_TOLERANCE = 0.03 # how far a measured jump may stray from what an edition predicts
 SEEN = 0.5            # share of a jump the clean sound must show from a side before that side is read
 BIG_JUMP = 0.25       # a jump this big needs checking from one side only
+ALONE = 15.0          # sharpness, on both sides of a smaller jump, at which one side's reading settles it
 SPLICE = 0.1          # seconds two shared cells must sit apart in the counterpart to be a splice
 TOLERANCE = 4.0       # seconds shared runs may overlap in the counterpart and still be in order
 HEARD_MAX = 20.0      # seconds of the latest sound a listener matches
@@ -131,13 +132,14 @@ class Reference:
         ("twin"), with the counterpart's shift where the recording starts. Every
         difference between the editions that changes the timing, even by one film
         frame, shows here once a recording spans it. Also whether every jump that
-        decided it is BIG_JUMP or more, which settles it from this side alone. None
+        decided it settles it from this side alone: BIG_JUMP or more, or heard
+        either side at a sharpness of ALONE or more. None
         when no jump is spanned, the sound is too faint or unclear, or two jumps
         disagree. Jumps the clean sound barely shows from this side (seen under
         SEEN) are not read."""
         e, rate = self.editions[edition], audio.SAMPLE_RATE
         end = start + len(samples) / rate
-        verdicts = []  # (verdict, counterpart's shift where the recording starts, big), first jump first
+        verdicts = []  # (verdict, counterpart's shift where the recording starts, settles alone), first jump first
         for before_end, after_start, shift_before, shift_after, seen in e.jumps:
             jump = shift_after - shift_before
             if abs(jump) < JUMP_USE or seen < SEEN or before_end - start < PART or end - after_start < PART:
@@ -164,7 +166,11 @@ class Reference:
                 running_on = int(round((after_start + shift_before) / audio.FRAME_SECONDS))
                 if self.matcher.confirm(after, [(e.counterpart, running_on)])[0].sharpness >= PARTIAL * after_sharpness:
                     continue
-            verdicts.append((verdict, float(shift_before), abs(jump) >= BIG_JUMP))
+            # A smaller jump is settled from one side only when the sound either side
+            # matches far more sharply than noise allows; in stress tests, noisy recordings
+            # that read part of a jump as unbroken matched below 10.
+            alone = abs(jump) >= BIG_JUMP or min(before_sharpness, after_sharpness) >= ALONE
+            verdicts.append((verdict, float(shift_before), alone))
         if len({v for v, _, _ in verdicts}) != 1:
             return None
         return verdicts[0][0], verdicts[0][1], all(a for _, _, a in verdicts)
@@ -177,7 +183,9 @@ class Reference:
         is read wherever the jumps and the map put the recording in it, and any two
         readings that disagree leave it unproven. A jump of BIG_JUMP or more moves all
         the sound by many frames, and is seen from one side only when the other
-        edition adds sound there, so one side settles it."""
+        edition adds sound there, so one side settles it; so does a smaller jump
+        heard either side at a sharpness of ALONE or more, as in clean sound, where
+        one side can show the whole jump and the other almost none of it."""
         mine = self.timing(samples, edition, start)
         twin = self.editions[edition].counterpart
         length = len(samples) / audio.SAMPLE_RATE
