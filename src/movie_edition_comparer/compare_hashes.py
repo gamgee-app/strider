@@ -594,7 +594,7 @@ def compare_runs(a_runs: list[Run], b_runs: list[Run],
     _link_between(alignment, moved)
     _extend_links(alignment, same_picture)
     if averages is not None:
-        check_by_averages(alignment, *averages, fill=FILL)
+        check_by_averages(alignment, *averages, *(grey or (None, None)))
         moved = _moved_runs(alignment)
     regrade = _regrades(alignment, *grey) if grey is not None else None
     return differences_of(alignment, moved, regrade=regrade)
@@ -645,23 +645,33 @@ def differences_of(alignment: Alignment, moved: set[int], apart=None,
 
 
 def check_by_averages(alignment, a_averages, b_averages, same: float | None = None,
-                      a_flat=None, b_flat=None, fill: bool = False) -> None:
+                      a_flat=None, b_flat=None, a_grey=None, b_grey=None) -> None:
     """Check every link by the two editions' block averages, which tell a
-    frame from its neighbour where a picture hash cannot.
+    frame from its neighbour where a picture hash cannot, and pair what is
+    left by them.
 
-    A link to a frame that is not its partner's picture is undone; a link
-    one or two frames off is moved to the frame that is; and a run left
-    unlinked beside a link is tried against the frame its neighbour's link
-    says it would have, and linked if that is its picture. The block
-    averages of a run are those of its first frame, since its frames are the
-    same frame. same is how near is the same picture, in whatever the
-    averages are given as; by default, SAME_PICTURE grey levels. Given which
-    frames of each edition are flat, two flat frames are the same picture,
-    as averages that say nothing of a picture's structure cannot tell them
-    apart. Given fill, what is still left between links is then paired in
-    order.
+    A link to a frame that is not its partner's picture is undone, and so is
+    one between two flat frames that are not the same frame, since one black
+    frame looks like any other. Links that cross the rest only because still
+    frames look alike are undone. Then each stretch between two links that
+    stay in place is paired as a whole: of every way of pairing its runs that
+    keeps their order, the one whose pairs are most alike in all, so that
+    where a difference starts and ends is settled by every frame either side
+    of it. Last, every link is carried out to its neighbours while they are
+    the same picture, which takes footage that moved beyond the frames that
+    placed it, and a fade to the shot it fades from or into. What is still
+    unpaired on both sides is looked for elsewhere, as footage that moved.
+
+    The block averages of a run are those of its first frame, since its
+    frames are the same frame. same is how near is the same picture, in
+    whatever the averages are given as; by default, SAME_PICTURE grey
+    levels. Given which frames of each edition are flat, two flat frames are
+    the same picture to carry a link on through, as averages that say nothing
+    of a picture's structure cannot tell them apart. Given the grey block
+    averages as well, links whose pictures do not look alike once the film's
+    grade is allowed for are undone, as _unlink_looks_apart says.
     """
-    from movie_edition_comparer.averages import CLOSER, SAME_PICTURE, apart
+    from movie_edition_comparer.averages import SAME_PICTURE
     same = SAME_PICTURE if same is None else same
 
     a_runs, b_runs = alignment.a_runs, alignment.b_runs
@@ -669,93 +679,346 @@ def check_by_averages(alignment, a_averages, b_averages, same: float | None = No
     far = _Far(a_averages[a_starts], b_averages[b_starts],
                None if a_flat is None else a_flat[a_starts], None if b_flat is None else b_flat[b_starts])
 
-    # Moved first, so that a link put right is the one that is then judged.
     for i, j in alignment.pairs():
-        if same_frame(a_runs[i], b_runs[j]):
-            continue
-        now = far(i, j)
-        best, nearest = j, now
-        for k in range(max(0, j - 2), min(len(b_runs), j + 3)):
-            if k != j and k not in alignment.b_to_a and (d := far(i, k)) < nearest:
-                best, nearest = k, d
-        if best != j and nearest < CLOSER * now:
+        if far.a_flat[i] and far.b_flat[j]:
             alignment.unlink(i)
-            alignment.link(i, best)
-
-    for i, j in alignment.pairs():
-        if not same_frame(a_runs[i], b_runs[j]) and far(i, j) > same:
+        elif not same_frame(a_runs[i], b_runs[j]) and far(i, j) > same:
             alignment.unlink(i)
 
+    moved = _moved_runs(alignment)
+    for i in _crossed_alike(alignment, moved, far, same):
+        alignment.unlink(i)
+
+    # Only a link placed beyond doubt fences a stretch in: the same frame, or
+    # a picture clearly nearer its partner than the frames either side. In a
+    # still shot every frame is about as near as the next, so a link there
+    # says little, and the stretch is paired as a whole instead.
+    pairs = [(i, j) for i, j in alignment.pairs() if not same_frame(a_runs[i], b_runs[j])]
+    if pairs:
+        i, j = np.array(pairs).T
+        beside = np.minimum.reduce([far.many(i, j - 1), far.many(i, j + 1), far.many(i - 1, j), far.many(i + 1, j)])
+        for k in np.flatnonzero(~(far.many(i, j) < CLOSER_THAN_BESIDE * beside)):
+            alignment.unlink(int(i[k]))
+
+    # Footage that moved is set aside while each stretch is paired in order,
+    # and kept only if neither of its runs is paired there: a shot used twice
+    # in one edition is placed where the order puts it.
+    moved = {i: alignment.a_to_b[i] for i in _moved_runs(alignment)}
+    for i in moved:
+        alignment.unlink(i)
+    _pair_stretches(alignment, far, same)
+    for i, j in moved.items():
+        if i not in alignment.a_to_b and j not in alignment.b_to_a:
+            alignment.link(i, j)
+    _link_moved(alignment, far, same)
     _grow(alignment, far, same)
-    if fill:
-        _fill(alignment, far, same)
-    _unlink_lone_flats(alignment, far)
+    if a_grey is not None:
+        _unlink_looks_apart(alignment, np.asarray(a_grey, np.float32)[a_starts],
+                            np.asarray(b_grey, np.float32)[b_starts], far)
+    _link_fades(alignment, far)
 
 
-def _fill(alignment, far, same: float) -> None:
-    """Link what checking by averages left unlinked, by where the footage
-    around it puts it."""
-    # Where the footage around says a run belongs, it need only be its
-    # picture as a regrade leaves it.
-    placed = same * PLACED
-    for _ in range(FILL_ROUNDS):
-        before = set(alignment.a_to_b.items())
-        _follow_diagonals(alignment, far, placed)
-        if OFFSET_WINDOW:
-            _follow_offset(alignment, far, placed)
-        _grow(alignment, far, placed)
-        _fill_between(alignment, far, same)
-        _grow(alignment, far, placed)
-        if set(alignment.a_to_b.items()) == before:
-            break
-
-
-def _unlink_lone_flats(alignment, far) -> None:
-    """Undo the links between flat runs -- black, or a frame all one shade --
-    that footage linked on the same diagonal does not hold in place on both
-    sides. Flat frames are all alike, so only the footage around one says
-    which flat frame it is: a fade to black between two shots both editions
-    hold is the same fade, while the black between two credits that differ
-    is not the same black, though it looks it."""
+def _link_fades(alignment, far) -> None:
+    """Link flat runs -- black, a fade's last nearly black frames -- frame for
+    frame on from footage both editions share, at either end of it, and from
+    the start and end of both films; and no others. A fade belongs to the
+    shot it fades from or into. Black that touches no shared footage,
+    between two credits that differ, is not the same black though it looks
+    it."""
     a_runs, b_runs = alignment.a_runs, alignment.b_runs
-    def flat_link(i):
-        j = alignment.a_to_b.get(i)
-        return (j is not None and far.a_flat[i] and far.b_flat[j]
-                and not same_frame(a_runs[i], b_runs[j]))
-    def held(i, step, offset):
-        """Whether, within FLAT_HELD frames from run i on, stepping by step,
-        the first link that is not between flat runs keeps offset; or both
-        editions start or end there."""
-        reach = a_runs[i].start + step * FLAT_HELD
-        k = i + step
-        while 0 <= k < len(a_runs) and (a_runs[k].start - reach) * step <= 0:
-            j = alignment.a_to_b.get(k)
-            if j is not None and not (far.a_flat[k] and far.b_flat[j]):
-                return b_runs[j].start - a_runs[k].start == offset
-            k += step
-        if not 0 <= k < len(a_runs):
-            edge = 0 if step < 0 else b_runs[-1].end
-            return (a_runs[i].start + offset == edge) if step < 0 else (a_runs[i].end + offset == edge)
-        return False
-    i = 0
-    while i < len(a_runs):
-        if not flat_link(i):
-            i += 1
+    for i, j in alignment.pairs():
+        if far.a_flat[i] and far.b_flat[j]:
+            alignment.unlink(i)
+    def walk(i, j, step):
+        while (0 <= i < len(a_runs) and 0 <= j < len(b_runs) and far.a_flat[i] and far.b_flat[j]
+               and i not in alignment.a_to_b and j not in alignment.b_to_a):
+            alignment.link(i, j)
+            i, j = i + step, j + step
+    for i, j in alignment.pairs():
+        walk(i + 1, j + 1, 1)
+        walk(i - 1, j - 1, -1)
+    walk(0, 0, 1)
+    walk(len(a_runs) - 1, len(b_runs) - 1, -1)
+
+
+# How far apart linked pictures may look, once the film's grade is allowed
+# for, against how much the plainer of them varies: the root mean square of
+# their blocks' difference over the standard deviation of its blocks, as a
+# middle over LOOKS_SPAN links either side along the stretch they are linked
+# in. Measured on The Two Towers, theatrical against extended: footage both
+# hold, reframed or moved, is at most 0.43 for any stretch; a dissolve into
+# other footage, a flash, another take, or two credits that differ, 0.6 and
+# up, though their blocks' structure can be as alike as the same picture's.
+LOOKS_APART = 0.5
+LOOKS_SPAN = 6
+
+# The same, for the one inner block that differs most: a credit card whose
+# names differ is alike everywhere but where the names are. Footage both
+# hold is at most 1.25 in any frame; two credits that differ, 2.6 and up.
+PEAK_APART = 2.0
+
+# Both limits are for two releases of one grade, where linked footage looks
+# this far apart, as a middle over the film. Releases graded apart shot by
+# shot -- HDR against SDR, or another master -- are a middle of 0.33 apart,
+# their footage as far apart as a dissolve is in one grade; the limits are
+# raised in proportion, so that only what stands out from such a pair's own
+# spread is undone.
+ONE_GRADE = 0.03
+
+# A stretch linked by its structure that looks apart for at least this many
+# frames, ten seconds, is a shot regraded by another master, and stays linked.
+REGRADE_LEAST = 240
+
+
+def _unlink_looks_apart(alignment, a_grey, b_grey, far) -> None:
+    """Undo links between pictures that share a structure but do not look
+    alike, unless they make a whole shot regraded. The very same frame, as
+    a release and its own tone-mapped copy hold, is never undone: its looks
+    differ only by the tone mapping."""
+    a_runs, b_runs = alignment.a_runs, alignment.b_runs
+    pairs = [(i, j) for i, j in alignment.pairs()
+             if not (far.a_flat[i] and far.b_flat[j]) and not same_frame(a_runs[i], b_runs[j])]
+    if not pairs:
+        return
+    i, j = np.array(pairs).T
+    curve = _grade_curve(a_grey[i], b_grey[j])
+    if curve is None:
+        return
+    a = np.interp(a_grey[i], np.arange(256), curve)
+    b = b_grey[j]
+    plain = np.maximum(np.minimum(a.std(axis=1), b.std(axis=1)), 1.0)
+    ratio = np.sqrt(((a - b) ** 2).mean(axis=1)) / plain
+    inner = np.abs(a - b).reshape(-1, 16, 16)[:, 1:15, 1:15]
+    peak = inner.reshape(len(i), -1).max(axis=1) / plain
+    spread = max(1.0, float(np.median(ratio)) / ONE_GRADE)
+    # stretches: links that run on frame for frame on both sides
+    breaks = np.flatnonzero((np.diff(i) != 1) | (np.diff(j) != 1)) + 1
+    def middle(values):
+        return np.median(np.lib.stride_tricks.sliding_window_view(
+            np.pad(values, LOOKS_SPAN, mode="edge"), 2 * LOOKS_SPAN + 1), axis=1)
+    for stretch in np.split(np.arange(len(i)), breaks):
+        apart = ((middle(ratio[stretch]) > LOOKS_APART * spread)
+                 | (middle(peak[stretch]) > PEAK_APART * spread))
+        if not apart.any():
             continue
-        last = i
-        while last + 1 < len(a_runs) and flat_link(last + 1) \
-                and alignment.a_to_b[last + 1] == alignment.a_to_b[last] + 1:
-            last += 1
-        offset = b_runs[alignment.a_to_b[i]].start - a_runs[i].start
-        if not (held(i, -1, offset) and held(last, 1, offset)):
-            for k in range(i, last + 1):
-                alignment.unlink(k)
-        i = last + 1
+        frames = sum(a_runs[k].count for k in i[stretch])
+        if frames >= REGRADE_LEAST and apart.mean() > 0.5:
+            continue
+        for k in stretch[apart]:
+            alignment.unlink(int(i[k]))
 
 
-# How many frames either side of a stretch of black a link of the footage
-# around it is looked for, to hold the stretch in place.
-FLAT_HELD = 24
+def _crossed_alike(alignment, moved: set[int], far, same: float) -> list[int]:
+    """Links that cross the rest only because still frames look alike: a
+    single frame each side, not the same frame, alike to the frame beside its
+    partner, landing a few frames from where the links around it point."""
+    a_runs, b_runs = alignment.a_runs, alignment.b_runs
+    def alike(i, j):
+        return 0 <= i < len(a_runs) and 0 <= j < len(b_runs) and far(i, j) <= same
+    noise = []
+    for i in moved:
+        j = alignment.a_to_b[i]
+        if a_runs[i].count != 1 or b_runs[j].count != 1 or same_frame(a_runs[i], b_runs[j]):
+            continue
+        near = any(abs(alignment.a_to_b[k] - j) <= 8
+                   for k in range(max(0, i - 4), min(len(a_runs), i + 5))
+                   if k in alignment.a_to_b and k not in moved)
+        if near and (alike(i, j - 1) or alike(i, j + 1) or alike(i - 1, j) or alike(i + 1, j)):
+            noise.append(i)
+    return noise
+
+
+# Footage found elsewhere on the other side is said to have moved only when
+# this many frames of it run on together there, half a second: a few frames
+# that happen to look like a few frames elsewhere are no move.
+MOVE_LEAST = 12
+
+
+def _link_moved(alignment, far, same: float) -> None:
+    """Link footage left unpaired on both sides that is the same footage in
+    another place: runs whose nearest unpaired picture on the other side
+    runs on with them, run after run, for at least MOVE_LEAST frames. Where
+    footage is used twice on one side, both copies find the one copy on the
+    other; the first takes it, and the second stays unpaired."""
+    a_runs = alignment.a_runs
+    a_free = np.array([i for i in alignment.a_free() if not far.a_flat[i]], dtype=int)
+    b_free = np.array([j for j in alignment.b_free() if not far.b_flat[j]], dtype=int)
+    if not len(a_free) or not len(b_free):
+        return
+    i, j, apart = _close_pairs(far.a[a_free], far.b[b_free], same, far.size, nearest=1)
+    partner = dict(zip(a_free[i].tolist(), b_free[j].tolist()))
+    chain: list[tuple[int, int]] = []
+    def keep():
+        if (sum(a_runs[a].count for a, _ in chain) >= MOVE_LEAST
+                and not any(b in alignment.b_to_a for _, b in chain)):
+            for a, b in chain:
+                alignment.link(a, b)
+    for a in sorted(partner):
+        b = partner[a]
+        if chain and a == chain[-1][0] + 1 and b == chain[-1][1] + 1:
+            chain.append((a, b))
+        else:
+            keep()
+            chain = [(a, b)]
+    keep()
+
+
+# How much further apart than the same-picture limit a run may look from a
+# run in the stretch it is paired within, and still be paired with it.
+# Footage regraded by another master -- a vision bright and grey in one,
+# dark and blue in the other -- moves its blocks' structure, but either its
+# own motion puts each frame clearly nearer its counterpart than the frames
+# either side, or, where it hardly moves, it keeps the frame offset of the
+# links either side. A dissolve into other footage or another take of a
+# shot does neither, and is paired only within the same-picture limit.
+PLACED = 1.6
+
+# How much nearer than the frames either side a run must be to be paired
+# beyond the same-picture limit.
+CLOSER_THAN_BESIDE = 0.8
+
+# Pairs of runs measured at once when pairing a stretch, which bounds the
+# memory it takes; and how many of the nearest runs within reach each run
+# may be paired with. Where many pictures are alike -- the black and white of
+# the credits -- every one is within reach of every other, and keeping them
+# all would hold millions of pairs to no purpose.
+BLOCK = 4_000_000
+NEAREST = 16
+
+# How much nearer, as a share of the same-picture limit, a pair counts for
+# when it keeps the frame offset of the link fencing its stretch on either
+# side. In a still shot every frame is as near as the next by its noise
+# alone -- trees in no wind, an empty landscape -- and footage both hold
+# runs on at the offset of the shots around it. Measured on The Fellowship
+# of the Ring: such frames are within 0.005 of each other, where frames a
+# moving shot apart are 0.05 and more.
+ON_OFFSET = 0.01
+
+
+def _pair_stretches(alignment, far, same: float) -> None:
+    """Pair the runs left between each two links that stay in place, as a
+    whole: the pairing that keeps their order and is most alike in all.
+    Flat runs are left to be carried on from the footage beside them."""
+    moved = _moved_runs(alignment)
+    anchors = [(i, j) for i, j in alignment.pairs() if i not in moved]
+    fences = [(-1, -1)] + anchors + [(len(alignment.a_runs), len(alignment.b_runs))]
+    reach = same * PLACED
+    for (a_left, b_left), (a_right, b_right) in zip(fences, fences[1:]):
+        a_gap = np.array([i for i in range(a_left + 1, a_right)
+                          if not far.a_flat[i] and i not in alignment.a_to_b], dtype=int)
+        b_gap = np.array([j for j in range(b_left + 1, b_right)
+                          if not far.b_flat[j] and j not in alignment.b_to_a], dtype=int)
+        if not len(a_gap) or not len(b_gap):
+            continue
+        i, j, apart = _close_pairs(far.a[a_gap], far.b[b_gap], reach, far.size)
+        i, j, apart, on_offset = _with_offsets(alignment, far, (a_left, b_left), (a_right, b_right),
+                                               a_gap, b_gap, i, j, apart, reach)
+        beyond = apart > same
+        if beyond.any():
+            ai, bj = a_gap[i[beyond]], b_gap[j[beyond]]
+            beside = np.minimum.reduce([far.many(ai, bj - 1), far.many(ai, bj + 1),
+                                        far.many(ai - 1, bj), far.many(ai + 1, bj)])
+            keep = ~beyond
+            keep[beyond] = (apart[beyond] < CLOSER_THAN_BESIDE * beside) | on_offset[beyond]
+            i, j, apart, on_offset = i[keep], j[keep], apart[keep], on_offset[keep]
+        for k in heaviest_rising(i, j, reach - apart + ON_OFFSET * same * on_offset):
+            alignment.link(int(a_gap[i[k]]), int(b_gap[j[k]]))
+
+
+def _with_offsets(alignment, far, left, right, a_gap, b_gap, i, j, apart, reach):
+    """The pairs found near each other, and with them each run of a's gap
+    paired with the run of b's at the frame offset of either fence, if near
+    enough; and which pairs keep a fence's offset."""
+    a_runs, b_runs = alignment.a_runs, alignment.b_runs
+    offsets = []
+    if left[0] >= 0:
+        offsets.append(b_runs[left[1]].start - a_runs[left[0]].start)
+    if right[0] < len(a_runs):
+        offsets.append(b_runs[right[1]].start - a_runs[right[0]].start)
+    else:
+        offsets.append(b_runs[-1].end - a_runs[-1].end)
+    b_starts = np.array([b_runs[k].start for k in b_gap])
+    a_starts = np.array([a_runs[k].start for k in a_gap])
+    extra_i, extra_j = [], []
+    for offset in offsets:
+        frame = a_starts + offset
+        at = np.searchsorted(b_starts, frame, side="right") - 1
+        ok = at >= 0
+        ok[ok] = frame[ok] < np.array([b_runs[k].end for k in b_gap[at[ok]]])
+        extra_i.append(np.flatnonzero(ok))
+        extra_j.append(at[ok])
+    ei, ej = np.concatenate(extra_i), np.concatenate(extra_j)
+    if len(ei):
+        e_apart = far.many(a_gap[ei], b_gap[ej])
+        near = e_apart <= reach
+        ei, ej, e_apart = ei[near], ej[near], e_apart[near]
+    key = np.concatenate([i, ei]).astype(np.int64) * len(b_gap) + np.concatenate([j, ej])
+    key, first = np.unique(key, return_index=True)
+    apart = np.concatenate([apart, e_apart if len(ei) else np.empty(0, apart.dtype)])[first]
+    on_offset = np.isin(key, ei.astype(np.int64) * len(b_gap) + ej)
+    return key // len(b_gap), key % len(b_gap), apart, on_offset
+
+
+def _close_pairs(a: np.ndarray, b: np.ndarray, reach: float, size: int, nearest: int = None):
+    """For each run of a, its nearest runs of b within reach of it, as many
+    as NEAREST, as (a index, b index, how far apart). Every pair is measured,
+    a block at a time: where many pictures are alike, as in the credits, that
+    is quicker than looking only near each, which then finds them all."""
+    nearest = NEAREST if nearest is None else nearest
+    bb = (b * b).sum(1)
+    rows = max(1, BLOCK // len(b))
+    found = []
+    for start in range(0, len(a), rows):
+        x = a[start:start + rows]
+        apart = np.sqrt(np.maximum((x * x).sum(1)[:, None] + bb[None, :] - 2 * x @ b.T, 0) / size)
+        if apart.shape[1] > nearest:
+            keep = np.argpartition(apart, nearest, axis=1)[:, :nearest]
+            apart = np.take_along_axis(apart, keep, axis=1)
+        else:
+            keep = np.broadcast_to(np.arange(apart.shape[1]), apart.shape)
+        i, k = np.nonzero(apart <= reach)
+        found.append((i + start, keep[i, k], apart[i, k]))
+    return tuple(np.concatenate(x) for x in zip(*found))
+
+
+def heaviest_rising(i: np.ndarray, j: np.ndarray, weight: np.ndarray) -> list[int]:
+    """Which of the pairs (i, j) to keep so that both rise together and their
+    weights add up to the most: the alignment of two stretches that keeps
+    their order and pairs each picture with the one most like it overall.
+
+    The pairs are taken in order of i, and of j falling where i is the same,
+    so that one i is never paired twice; each is chained on to the best chain
+    ending before its j, found in a tree of running maxima over j.
+    """
+    if not len(i):
+        return []
+    order = np.lexsort((-j, i))
+    ranks = np.unique(j, return_inverse=True)[1] + 1
+    size = int(ranks.max())
+    tree_score = [0.0] * (size + 1)
+    tree_at = [-1] * (size + 1)
+    score = [0.0] * len(i)
+    before = [-1] * len(i)
+    for p in order.tolist():
+        r = int(ranks[p]) - 1
+        best, at = 0.0, -1
+        while r > 0:
+            if tree_score[r] > best:
+                best, at = tree_score[r], tree_at[r]
+            r -= r & -r
+        score[p] = best + float(weight[p])
+        before[p] = at
+        r = int(ranks[p])
+        while r <= size:
+            if score[p] > tree_score[r]:
+                tree_score[r], tree_at[r] = score[p], p
+            r += r & -r
+    p = max(range(len(i)), key=score.__getitem__)
+    kept = []
+    while p != -1:
+        kept.append(p)
+        p = before[p]
+    return kept[::-1]
 
 
 # How many grey levels apart, once the film's grade is allowed for and
@@ -789,6 +1052,20 @@ def _regrades(alignment: Alignment, a_grey, b_grey) -> dict[int, float]:
     i, j = np.array(pairs).T
     a = np.asarray(a_grey, np.float32)[[alignment.a_runs[k].start for k in i]]
     b = np.asarray(b_grey, np.float32)[[alignment.b_runs[k].start for k in j]]
+    curve = _grade_curve(a, b)
+    if curve is None:
+        return {}
+    apart = np.sqrt(((np.interp(a, np.arange(256), curve) - b) ** 2).mean(axis=1))
+    width = 2 * REGRADE_SPAN + 1
+    sums = np.convolve(apart, np.ones(width), mode="same")
+    counts = np.convolve(np.ones(len(apart)), np.ones(width), mode="same")
+    return dict(zip(i.tolist(), (sums / counts).tolist()))
+
+
+def _grade_curve(a, b):
+    """The grade the whole film takes from one edition to the other, from
+    the block averages of linked frames: for each grey level of a, the middle
+    level b has for it, kept rising. None if nothing is linked."""
     sample = slice(None, None, max(1, len(a) // 20000))
     levels = np.clip(a[sample].astype(int), 0, 255).ravel()
     found = b[sample].ravel()
@@ -800,13 +1077,8 @@ def _regrades(alignment: Alignment, a_grey, b_grey) -> dict[int, float]:
             curve[level] = np.median(found[order[bounds[level]:bounds[level + 1]]])
     known = ~np.isnan(curve)
     if not known.any():
-        return {}
-    curve = np.maximum.accumulate(np.interp(np.arange(256), np.nonzero(known)[0], curve[known]))
-    apart = np.sqrt(((np.interp(a, np.arange(256), curve) - b) ** 2).mean(axis=1))
-    width = 2 * REGRADE_SPAN + 1
-    sums = np.convolve(apart, np.ones(width), mode="same")
-    counts = np.convolve(np.ones(len(apart)), np.ones(width), mode="same")
-    return dict(zip(i.tolist(), (sums / counts).tolist()))
+        return None
+    return np.maximum.accumulate(np.interp(np.arange(256), np.nonzero(known)[0], curve[known]))
 
 
 class _Far:
@@ -853,152 +1125,6 @@ def _grow(alignment, far, same: float) -> None:
                     alignment.link(k, m)
                     grown = True
                     k, m = k + step, m + step
-
-
-def _distinct(far, pairs) -> np.ndarray:
-    """Which links have a partner clearly nearer than the frames either side
-    of it on the other side: a moving picture, placed beyond doubt. In a
-    still shot every frame is as near as the next, and across two masters
-    any of them can come out nearest."""
-    from movie_edition_comparer.averages import CLOSER
-    if not pairs:
-        return np.zeros(0, bool)
-    i, j = np.array(pairs).T
-    here = far.many(i, j) / CLOSER
-    return ((here < far.many(i, j - 1)) & (here < far.many(i, j + 1))
-            & (here < far.many(i - 1, j)) & (here < far.many(i + 1, j)))
-
-
-def _follow_diagonals(alignment, far, same: float) -> None:
-    """Between two links placed beyond doubt that are as many frames apart on
-    either side, the footage is the same footage in order: everything between
-    is linked frame for frame along the diagonal, in place of whatever the
-    looks of still frames linked it to, wherever the frames are the same
-    picture. A link placed beyond doubt in between is kept: footage can
-    still have moved."""
-    a_runs, b_runs = alignment.a_runs, alignment.b_runs
-    moved = _moved_runs(alignment)
-    pairs = alignment.pairs()
-    distinct = dict(zip(pairs, _distinct(far, pairs)))
-    sure = [pair for pair in pairs if pair[0] not in moved and distinct[pair]]
-    b_starts = [run.start for run in b_runs]
-    for (a_left, b_left), (a_right, b_right) in zip(sure, sure[1:]):
-        if a_right - a_left < 2 and b_right - b_left < 2:
-            continue
-        a_from, b_from = a_runs[a_left].end, b_runs[b_left].end
-        if a_runs[a_right].start - a_from != b_runs[b_right].start - b_from:
-            continue                     # footage added or taken away between: not one diagonal
-        for i in range(a_left + 1, a_right):
-            if i in alignment.a_to_b and not distinct[(i, alignment.a_to_b[i])]:
-                alignment.unlink(i)
-        for i in range(a_left + 1, a_right):
-            if i in alignment.a_to_b:
-                continue
-            at = b_from + (a_runs[i].start - a_from)
-            m = bisect.bisect_right(b_starts, at) - 1
-            if b_left < m < b_right and m not in alignment.b_to_a and far(i, m) <= same:
-                alignment.link(i, m)
-
-
-# How many frames either side of a run are looked at for the offset most of
-# its neighbours' links keep, and how many of them must keep it.
-OFFSET_WINDOW = 240
-OFFSET_SHARE = 0.5
-
-
-def _follow_offset(alignment, far, same: float) -> None:
-    """Footage keeps one offset between the editions for long stretches. A
-    run whose link breaks with the offset most links around it keep, or
-    that has no link, is linked at that offset instead, wherever that is its
-    picture and its own link is not placed beyond doubt nearer. Across two
-    masters the frames of a still or murky shot are all about as near, and
-    links land a frame or two off; the offset of the footage around them
-    says where they belong."""
-    a_runs, b_runs = alignment.a_runs, alignment.b_runs
-    moved = _moved_runs(alignment)
-    pairs = [(i, j) for i, j in alignment.pairs() if i not in moved]
-    if not pairs:
-        return
-    at = [a_runs[i].start for i, _ in pairs]
-    offsets = [b_runs[j].start - a_runs[i].start for i, j in pairs]
-    distinct = dict(zip(alignment.pairs(), _distinct(far, alignment.pairs())))
-    b_starts = [run.start for run in b_runs]
-    counts: Counter = Counter()
-    low = high = 0
-    targets = []
-    for i, run in enumerate(a_runs):
-        while high < len(at) and at[high] <= run.start + OFFSET_WINDOW:
-            counts[offsets[high]] += 1
-            high += 1
-        while low < high and at[low] < run.start - OFFSET_WINDOW:
-            counts[offsets[low]] -= 1
-            low += 1
-        if high > low:
-            offset, many = counts.most_common(1)[0]
-            if many >= OFFSET_SHARE * (high - low):
-                targets.append((i, offset))
-    for i, offset in targets:
-        j = alignment.a_to_b.get(i)
-        frame = a_runs[i].start + offset
-        m = bisect.bisect_right(b_starts, frame) - 1
-        if m < 0 or m == j or b_runs[m].end <= frame:
-            continue
-        near = far(i, m)
-        if near > same:
-            continue
-        if j is not None and (i in moved or (distinct[(i, j)] and far(i, j) < near)):
-            continue
-        k = alignment.b_to_a.get(m)
-        if k is not None:
-            if k in moved or b_runs[m].start - a_runs[k].start == offset or (distinct.get((k, m)) and far(k, m) < near):
-                continue
-            alignment.unlink(k)
-        if j is not None:
-            alignment.unlink(i)
-        alignment.link(i, m)
-
-
-# Whether checking links by averages also pairs what is left between them.
-FILL = True
-
-# How much further apart than the same-picture limit a run may look from the
-# run the footage around it puts it beside, and still be linked there. Two
-# masters grade some shots far apart -- a vision bright and grey in one, dark
-# and blue in the other -- and the structure of the blocks moves with it, but
-# not so far as to look like another picture.
-PLACED = 1.6
-
-# How many times following diagonals and pairing what is left are tried in
-# turn, each able to place links the other then builds on.
-FILL_ROUNDS = 4
-
-# How far ahead on the other side a run left between two links looks for its
-# picture when the gap is paired in order.
-FILL_WINDOW = 24
-
-
-def _fill_between(alignment, far, same: float) -> bool:
-    """Pair what is left between two links in order, first with first: each
-    run with the first run within FILL_WINDOW after the last paired that is
-    its picture. Two masters' frames seldom hash alike, so a stretch both
-    hold can lie unlinked between links on either side. Whether anything
-    was paired."""
-    a_runs, b_runs = alignment.a_runs, alignment.b_runs
-    moved = _moved_runs(alignment)
-    anchors = [(i, j) for i, j in alignment.pairs() if i not in moved]
-    fences = [(-1, -1)] + anchors + [(len(a_runs), len(b_runs))]
-    paired = False
-    for (a_left, b_left), (a_right, b_right) in zip(fences, fences[1:]):
-        after = b_left + 1
-        for i in range(a_left + 1, a_right):
-            if i in alignment.a_to_b:
-                continue
-            for m in range(after, min(b_right, after + FILL_WINDOW)):
-                if m not in alignment.b_to_a and far(i, m) <= same:
-                    alignment.link(i, m)
-                    after, paired = m + 1, True
-                    break
-    return paired
 
 
 # The kinds that come in stretches, frame after frame, and are reported a
@@ -1101,10 +1227,9 @@ def compare_editions(db_path: str, edition_a: str, edition_b: str,
         from movie_edition_comparer.averages import Looks, read_averages
         grey = (read_averages(db_path, edition_a, len(a_frames)), read_averages(db_path, edition_b, len(b_frames)))
         a_looks, b_looks = Looks(grey[0], looks), Looks(grey[1], looks)
-        averages = (a_looks.features, b_looks.features, a_looks.same)
+        averages = (a_looks.features, b_looks.features, a_looks.same, a_looks.flat, b_looks.flat)
         if looks == "structure":
             # A flat frame's structure is its noise, made as large as any picture's.
-            averages += (a_looks.flat, b_looks.flat)
             a_runs, b_runs = _split_flat(a_runs, a_looks.flat), _split_flat(b_runs, b_looks.flat)
     return compare_runs(a_runs, b_runs, averages, grey)
 
