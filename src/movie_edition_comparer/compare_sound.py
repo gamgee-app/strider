@@ -201,11 +201,14 @@ def combined(rows: list, heard: list[SoundDifference], fps: float) -> list:
             or rows[i].kind == "moved" and (near(d.a_start, d.a_end, rows[i].a) or near(d.b_start, d.b_end, rows[i].b))
             for i in place)]
         if not found and abs(d.gain) * fps >= 1:
-            found = [place for place in places
+            def apart(place):  # seconds of edition_a between the place and the sound difference
+                start = min(rows[i].a.start for i in place) / fps
+                end = max(rows[i].a.end for i in place) / fps
+                return max(start - d.a_end, d.a_start - end, 0.0)
+            alike = [place for place in places
                      if abs(sum(rows[i].b.count - rows[i].a.count for i in place if rows[i].kind != "moved")
-                            - d.gain * fps) <= 1
-                     and rows[place[0]].a.start / fps - SAME_EDIT <= d.a_end
-                     and d.a_start <= rows[place[-1]].a.end / fps + SAME_EDIT][:1]
+                            - d.gain * fps) <= 1 and apart(place) <= SAME_EDIT]
+            found = [min(alike, key=apart)] if alike else []
         both.update(i for place in found for i in place)
         if not found:
             alone.append(d)
