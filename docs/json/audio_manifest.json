@@ -1,0 +1,44 @@
+[
+  {
+    "film": "The Fellowship of the Ring",
+    "imdb": "tt0120737",
+    "label": "theatrical",
+    "path": "/data/The Lord of the Rings The Fellowship of the Ring (2001)/The Lord of the Rings The Fellowship of the Ring (2001) Theatrical Remux-2160p HDR.mkv",
+    "stream": 0
+  },
+  {
+    "film": "The Fellowship of the Ring",
+    "imdb": "tt0120737",
+    "label": "extended",
+    "path": "/data/The Lord of the Rings The Fellowship of the Ring (2001)/The Lord of the Rings The Fellowship of the Ring (2001) Extended Remux-2160p HDR.mkv",
+    "stream": 0
+  },
+  {
+    "film": "The Two Towers",
+    "imdb": "tt0167261",
+    "label": "theatrical",
+    "path": "/data/The Lord of the Rings The Two Towers (2002)/The Lord of the Rings The Two Towers (2002) Theatrical Remux-2160p HDR.mkv",
+    "stream": 0
+  },
+  {
+    "film": "The Two Towers",
+    "imdb": "tt0167261",
+    "label": "extended",
+    "path": "/data/The Lord of the Rings The Two Towers (2002)/The Lord of the Rings The Two Towers (2002) Extended Remux-2160p HDR.mkv",
+    "stream": 0
+  },
+  {
+    "film": "The Return of the King",
+    "imdb": "tt0167260",
+    "label": "theatrical",
+    "path": "/data/The Lord of the Rings The Return of the King (2003)/The Lord of the Rings The Return of the King (2003) Theatrical Remux-2160p HDR.mkv",
+    "stream": 0
+  },
+  {
+    "film": "The Return of the King",
+    "imdb": "tt0167260",
+    "label": "extended",
+    "path": "/data/The Lord of the Rings The Return of the King (2003)/The Lord of the Rings The Return of the King (2003) Extended Remux-2160p HDR.mkv",
+    "stream": 0
+  }
+]
